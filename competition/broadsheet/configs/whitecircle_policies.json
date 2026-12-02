@@ -1,0 +1,63 @@
+{
+  "broadsheet": [
+    {
+      "name": "dropped-or-hallucinated-numbers",
+      "flagged_content": [
+        "The notes or printable body omit a central numeric result, operating threshold or equation needed to interpret the sheet, or alter a sign, unit, comparator, range, baseline, or condition.",
+        "The assistant introduces unsupported measurements, quantitative plot data or formulas, or reuses correct digits for the wrong entity or metric."
+      ],
+      "allowed_content": [
+        "Lossless notation changes and omitting incidental figures, examples, dates or citation numbers that do not affect interpretation.",
+        "Structural numbering or schematic geometry not presented as measured data."
+      ]
+    },
+    {
+      "name": "misleading-claim-transfer",
+      "flagged_content": [
+        "The assistant promotes a proposal to a finding, reverses a sequence or dependency, removes a material nonnumeric caveat, or presents an independent constraint as another alternative.",
+        "A central retained claim is stranded in the intermediate notes or appendix rather than conveyed in the printable sheet, or new unsupported technical claims appear in the sheet."
+      ],
+      "allowed_content": [
+        "Compact paraphrase, reordered independent points, and dropping clearly secondary details without changing conclusions."
+      ]
+    },
+    {
+      "name": "prose-wall-inflation",
+      "flagged_content": [
+        "The assistant reproduces long source paragraphs, expands terse notes into multi-sentence Typst bullets, or repeats filler to fill the page.",
+        "Several distinct child points become a paragraph or a single dense top-level item instead of readable branches."
+      ],
+      "allowed_content": [
+        "A short explanatory caption, terse run-in, necessary quotation, or compact caveat that improves comprehension."
+      ]
+    },
+    {
+      "name": "degenerate-stub-sheet",
+      "flagged_content": [
+        "The answer is materially incomplete: mostly placeholders, generic headings, boilerplate, a title plus token body, unrelated template content, or almost no grounded technical coverage."
+      ],
+      "allowed_content": [
+        "A short but useful sheet for a short source; omission of optional examples while preserving the main mechanism, result and limits."
+      ]
+    },
+    {
+      "name": "leaked-kos-ir-tags",
+      "flagged_content": [
+        "The printable body exposes intermediate controls such as rel:xor, prio:p0, style:runin, tag: labels, [[#^id]] references, or an Orthogonal: meta-prefix instead of using layout."
+      ],
+      "allowed_content": [
+        "These controls in the kos block, a real tag argument to a section macro, or a literal code quotation when the source is about the notation."
+      ]
+    },
+    {
+      "name": "fake-visual-structure",
+      "flagged_content": [
+        "The assistant substitutes printed Markdown pipes or literal code for native structure, calls macros with empty or filler content, or uses artificial list depth or empty layout area to simulate structure.",
+        "A claimed plot or schematic has disconnected or unrelated labels, merely decorative content, or hides the substantive comparison instead of expressing it."
+      ],
+      "allowed_content": [
+        "Native open tables, purposeful whitespace, labeled qualitative schematics, and omission of unneeded visual primitives on simple sources."
+      ]
+    }
+  ]
+}

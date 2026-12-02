@@ -1,0 +1,213 @@
+````kos
+# kospec-sheet v0.1.4
+  = extends kospecore + kospec-mixing
+  * double-space suffixes; ![[#^id]] cites a plot; ## Sheet holds layout
+# ARCHIVE RECORDS TAXONOMY
+
+## What identifies a collection?
+* A call sign names a collection
+* A shelfmark locates a box
+* An accession records a donation
+* A binder groups loose leaves
+* A folder contains related papers
+* An envelope holds small fragments
+* A wrapper protects rolled drawings
+* A slip names the owning unit
+* A stamp marks institutional custody
+* A signature identifies the creator
+
+## What describes a record?
+* A title names the record
+* An abstract summarizes its content
+* A subject heading names a topic
+* A place heading identifies a location
+* A name heading identifies a person
+* A corporate heading names an organization
+* A genre term describes document form
+* A language tag names the language
+* A note records contextual detail
+* A finding aid describes a collection
+
+## What documents provenance?
+* A receipt identifies the donor
+* A deed transfers legal ownership
+* A deposit agreement records custody
+* A loan form names the borrower
+* A ledger records prior ownership
+* A signature certifies the transfer
+* A witness attests the agreement
+* A docket identifies official correspondence
+* A watermark identifies paper stock
+* A seal authenticates issuing authority
+
+## What describes physical form?
+* A leaf is a single sheet
+* A folio is a folded sheet
+* A quire groups folded sheets
+* A gathering forms a binding unit
+* A spine joins the covers
+* A hinge connects a cover
+* A flyleaf precedes the text
+* A colophon names production details
+* A plate carries an illustration
+* An insert adds loose material
+
+## What supports discovery?
+* An inventory enumerates holdings
+* An index points to entries
+* A register lists authorized readers
+* A locator identifies the storage bay
+* A shelf list records shelf order
+* A guide outlines collection scope
+* A catalog describes accessible records
+* An abstract supplies a reading preview
+* A thesaurus groups related terms
+* A concordance aligns variant labels
+
+## What records condition?
+* A tear breaks the sheet edge
+* A crease marks a fold
+* A stain discolors the surface
+* A loss removes part of a leaf
+* A split opens a binding seam
+* A scratch abrades the image layer
+* A chip removes surface material
+* A buckle distorts the support
+* A tide line marks liquid exposure
+* A patch covers damaged material
+
+## What describes access?
+* A request identifies desired material
+* A permission authorizes inspection
+* A reservation assigns a reading seat
+* A surrogate supplies a working copy
+* A transcript represents written text
+* A facsimile reproduces visual appearance
+* A citation identifies consulted material
+* A credit line acknowledges custody
+* A reproduction order requests an image
+* A delivery note records fulfillment
+
+## What describes rights?
+* A license grants defined uses
+* An embargo delays public access
+* A waiver relinquishes a claim
+* A release permits specified disclosure
+* An attribution identifies the rights holder
+* A restriction limits copying
+* A term defines the duration
+* An exemption permits stated exceptions
+* A clearance records permission to publish
+* A notice informs the reader
+
+## Sheet
+* meta: Collections | Briefing
+* mode: briefing
+* preset: dcp7055
+* brand: none
+* policy: One page
+* geometry: Four questions per rail
+* shrink: Keep role definitions intact
+* cut_order: Holdings examples before definitions
+* restore: Collection context examples
+````
+```typst
+#masthead(doc-title, [Collections | Briefing])
+#twocol(split: (50%, 50%), [
+#sec[What identifies a collection?]
+- A call sign names a collection
+- A shelfmark locates a box
+- An accession records a donation
+- A binder groups loose leaves
+- A folder contains related papers
+- An envelope holds small fragments
+- A wrapper protects rolled drawings
+- A slip names the owning unit
+- A stamp marks institutional custody
+- A signature identifies the creator
+
+#sec[What describes a record?]
+- A title names the record
+- An abstract summarizes its content
+- A subject heading names a topic
+- A place heading identifies a location
+- A name heading identifies a person
+- A corporate heading names an organization
+- A genre term describes document form
+- A language tag names the language
+- A note records contextual detail
+- A finding aid describes a collection
+
+#sec[What documents provenance?]
+- A receipt identifies the donor
+- A deed transfers legal ownership
+- A deposit agreement records custody
+- A loan form names the borrower
+- A ledger records prior ownership
+- A signature certifies the transfer
+- A witness attests the agreement
+- A docket identifies official correspondence
+- A watermark identifies paper stock
+- A seal authenticates issuing authority
+
+#sec[What describes physical form?]
+- A leaf is a single sheet
+- A folio is a folded sheet
+- A quire groups folded sheets
+- A gathering forms a binding unit
+- A spine joins the covers
+- A hinge connects a cover
+- A flyleaf precedes the text
+- A colophon names production details
+- A plate carries an illustration
+- An insert adds loose material
+], [
+#sec[What supports discovery?]
+- An inventory enumerates holdings
+- An index points to entries
+- A register lists authorized readers
+- A locator identifies the storage bay
+- A shelf list records shelf order
+- A guide outlines collection scope
+- A catalog describes accessible records
+- An abstract supplies a reading preview
+- A thesaurus groups related terms
+- A concordance aligns variant labels
+
+#sec[What records condition?]
+- A tear breaks the sheet edge
+- A crease marks a fold
+- A stain discolors the surface
+- A loss removes part of a leaf
+- A split opens a binding seam
+- A scratch abrades the image layer
+- A chip removes surface material
+- A buckle distorts the support
+- A tide line marks liquid exposure
+- A patch covers damaged material
+
+#sec[What describes access?]
+- A request identifies desired material
+- A permission authorizes inspection
+- A reservation assigns a reading seat
+- A surrogate supplies a working copy
+- A transcript represents written text
+- A facsimile reproduces visual appearance
+- A citation identifies consulted material
+- A credit line acknowledges custody
+- A reproduction order requests an image
+- A delivery note records fulfillment
+
+#sec[What describes rights?]
+- A license grants defined uses
+- An embargo delays public access
+- A waiver relinquishes a claim
+- A release permits specified disclosure
+- An attribution identifies the rights holder
+- A restriction limits copying
+- A term defines the duration
+- An exemption permits stated exceptions
+- A clearance records permission to publish
+- A notice informs the reader
+])
+```

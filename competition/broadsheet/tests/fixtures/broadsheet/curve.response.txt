@@ -1,0 +1,221 @@
+````kos
+# kospec-sheet v0.1.4
+  = extends kospecore + kospec-mixing
+  * double-space suffixes; ![[#^id]] cites a plot; ## Sheet holds layout
+# PUMP DUTY AND DELIVERY
+
+## Operating threshold
+! Stable delivery requires ≥40 % PWM
+* At 20 % PWM, flow is 1 L/min
+* At 40 % PWM, flow is 3 L/min
+* At 60 % PWM, flow is 4 L/min
+
+## Measured response
+![[#^sweep]]
+* Flow rises with duty
+* Slope flattens after threshold
+* The sweep uses distilled water
+* The sweep holds outlet head fixed
+
+## Drive settings
+* Enable constant-frequency drive
+* Save the command profile
+* Record the supply state
+* Mark the controller revision
+* Confirm the programmed duty
+* Check the current trace
+* Hold rotor direction fixed
+* Log the motor housing temperature
+* Record the driver fault state
+* Save the startup trace
+* Verify the enable indicator
+* Note the startup interlock state
+* Read the supply voltage
+* Inspect motor terminal seating
+
+## Flow observations
+* Collect the settled discharge
+* Read flow at the outlet
+* Observe visible air bubbles
+* Note baseline pulsation
+* Record sound at startup
+* Watch the return stream
+* Record rotor hesitation
+* Check for hose movement
+* Inspect the outlet screen
+* Mark the last steady window
+* Record a drain-back observation
+* Inspect the housing seal
+* Note visible outlet spray
+* Record the shutoff response
+
+## Bench setup
+* Use the fixed outlet stand
+* Level the collection vessel
+* Mount the pump vertically
+* Secure the inlet tube
+* Inspect the suction strainer
+* Keep reservoir cover seated
+* Tighten outlet compression nut
+* Prime the inlet line
+* Set the return tube depth
+* Confirm the vessel tare
+* Check inlet seal compression
+* Label the discharge branch
+* Inspect the collection pan
+* Remove trapped inlet air
+
+## Measurement checks
+* Read timer from command edge
+* Inspect the scale display
+* Zero the inline sensor
+* Match units on logger
+* Confirm the stable baseline
+* Compare triplicate trace shapes
+* Record the settled plateau
+* Log the discharge temperature
+* Retain the unfiltered samples
+* Archive logger calibration
+* Confirm the timer reference
+* Record logger channel names
+* Match the saved run labels
+* Save the tare adjustment
+
+## Applicability
+] The threshold does not apply to viscous fluids  rel:ortho
+* Outlet elevation stays fixed
+* The drive uses the bench supply
+* Test fluid is distilled water
+* The rotor runs forward
+* Sweep points are measured
+* Intermediate values are interpolated
+* Startup flow is transient
+* Release review uses steady delivery
+
+## Recordkeeping
+* Save raw duty commands
+* Attach the current waveform
+* Label the reservoir sample
+* Record technician initials
+* Archive the bench photograph
+* Identify the outlet fitting
+* Save the review memo
+* Mark the issued curve
+
+## Sheet
+* meta: Bench sweep | Pump
+* mode: handbook
+* preset: dcp7055
+* brand: none
+* policy: One balanced page
+* geometry: Curve in left rail
+* shrink: Omit secondary recordkeeping details
+* cut_order: Recordkeeping before measured points
+* restore: Raw duty and current trace
+
+```plot ^sweep
+{"kind":"curve","x_label":"PWM (%)","y_label":"Flow (L/min)","series":[{"label":"Bench sweep","points":[[20,1],[40,3],[60,4]]}],"caption":"Stable delivery starts at 40 % PWM"}
+```
+````
+```typst
+#masthead(doc-title, [Bench sweep | Pump])
+#twocol(split: (50%, 50%), [
+#sec[Operating threshold]
+- Stable delivery requires ≥40 % PWM
+- At 20 % PWM, flow is 1 L/min
+- At 40 % PWM, flow is 3 L/min
+- At 60 % PWM, flow is 4 L/min
+
+#sec[Measured response]
+#fig(image("sweep.svg", width: 100%), caption: [Stable delivery starts at 40 % PWM])
+- Flow rises with duty
+- Slope flattens after threshold
+- The sweep uses distilled water
+- The sweep holds outlet head fixed
+
+#sec[Drive settings]
+- Enable constant-frequency drive
+- Save the command profile
+- Record the supply state
+- Mark the controller revision
+- Confirm the programmed duty
+- Check the current trace
+- Hold rotor direction fixed
+- Log the motor housing temperature
+- Record the driver fault state
+- Save the startup trace
+- Verify the enable indicator
+- Note the startup interlock state
+- Read the supply voltage
+- Inspect motor terminal seating
+
+#sec[Flow observations]
+- Collect the settled discharge
+- Read flow at the outlet
+- Observe visible air bubbles
+- Note baseline pulsation
+- Record sound at startup
+- Watch the return stream
+- Record rotor hesitation
+- Check for hose movement
+- Inspect the outlet screen
+- Mark the last steady window
+- Record a drain-back observation
+- Inspect the housing seal
+- Note visible outlet spray
+- Record the shutoff response
+], [
+#sec[Bench setup]
+- Use the fixed outlet stand
+- Level the collection vessel
+- Mount the pump vertically
+- Secure the inlet tube
+- Inspect the suction strainer
+- Keep reservoir cover seated
+- Tighten outlet compression nut
+- Prime the inlet line
+- Set the return tube depth
+- Confirm the vessel tare
+- Check inlet seal compression
+- Label the discharge branch
+- Inspect the collection pan
+- Remove trapped inlet air
+
+#sec[Measurement checks]
+- Read timer from command edge
+- Inspect the scale display
+- Zero the inline sensor
+- Match units on logger
+- Confirm the stable baseline
+- Compare triplicate trace shapes
+- Record the settled plateau
+- Log the discharge temperature
+- Retain the unfiltered samples
+- Archive logger calibration
+- Confirm the timer reference
+- Record logger channel names
+- Match the saved run labels
+- Save the tare adjustment
+
+#sec[Applicability]
+#tint[The threshold does not apply to viscous fluids]
+- Outlet elevation stays fixed
+- The drive uses the bench supply
+- Test fluid is distilled water
+- The rotor runs forward
+- Sweep points are measured
+- Intermediate values are interpolated
+- Startup flow is transient
+- Release review uses steady delivery
+
+#sec[Recordkeeping]
+- Save raw duty commands
+- Attach the current waveform
+- Label the reservoir sample
+- Record technician initials
+- Archive the bench photograph
+- Identify the outlet fitting
+- Save the review memo
+- Mark the issued curve
+])
+```

@@ -1,0 +1,45 @@
+````kos
+# kospec-sheet v0.1.4
+  = extends kospecore + kospec-mixing
+  * double-space suffixes; ![[#^id]] cites a plot; ## Sheet holds layout
+# DAMPER CLOSING LATENCY
+## Closing latency
+
+Damper      Closing latency
+------      ---------------
+Inlet       ≤5 ms
+Outlet      ≤10 ms
+Relief      ≤15 ms
+
+## Test setup
+* The timer starts at the command edge
+* The relay reports contact closure
+* The fixture holds pressure constant
+
+## Sheet
+* meta: Damper bench
+* mode: handbook
+* preset: dcp7055
+* brand: none
+* policy: One page
+* geometry: Ledger left, setup right
+* shrink: Keep all lag limits
+* cut_order: Keep all ledger rows
+* restore: Setup details
+````
+```typst
+#masthead(doc-title, [Damper bench])
+#twocol([
+#sec[Closing latency]
+#ltable(columns: 2, [Damper], [Closing latency],
+  [Inlet], [≤5 ms],
+  [Outlet], [≤10 ms],
+  [Relief], [≤15 ms],
+)
+], [
+#sec[Test setup]
+- The timer starts at the command edge
+- The relay reports contact closure
+- The fixture holds pressure constant
+])
+```

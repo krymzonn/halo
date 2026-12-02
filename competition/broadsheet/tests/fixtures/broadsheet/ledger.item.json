@@ -1,0 +1,4 @@
+{
+  "mode": "handbook",
+  "source": "## Closing latency\nDamper      Closing latency\n------      ---------------\nInlet       ≤5 ms\nOutlet      ≤10 ms\nRelief      ≤15 ms\n\n## Test setup\nThe timer starts at the command edge.\nThe relay reports contact closure.\nThe fixture holds pressure constant."
+}

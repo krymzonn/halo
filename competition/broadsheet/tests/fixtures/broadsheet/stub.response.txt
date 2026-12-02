@@ -1,0 +1,25 @@
+````kos
+# kospec-sheet v0.1.4
+  = extends kospecore + kospec-mixing
+  * double-space suffixes; ![[#^id]] cites a plot; ## Sheet holds layout
+# THERMAL CONTROL CHECKOUT
+## Qualification limits
+! Trip A at ≤10 ms in cold mode
+## Sheet
+* meta: Bench release | HVAC
+* mode: handbook
+* preset: dcp7055
+* brand: none
+* policy: One page
+* geometry: Equal rails
+* shrink: Keep trip limit
+* cut_order: Keep trip limit
+* restore: Bench checks
+````
+```typst
+#masthead(doc-title, [Bench release | HVAC])
+#twocol([
+#sec[Qualification limits]
+- Trip A at ≤10 ms in cold mode
+], [])
+```

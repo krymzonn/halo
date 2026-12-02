@@ -1,0 +1,240 @@
+````kos
+# kospec-sheet v0.1.4
+  = extends kospecore + kospec-mixing
+  * double-space suffixes; ![[#^id]] cites a plot; ## Sheet holds layout
+# THERMAL CONTROL CHECKOUT
+
+## Qualification limits
+! Trip A at ≤10 ms in cold mode
+! Trip B at >5 ms under load
+* Gain: +3.37 pp
+* Passband: 2–8 kHz
+* Conversion: K = C + 273.15
+
+## Sensor checklist
+* Bench setup
+  * Inlet probe
+    * Seat against metal
+    * Route lead away from heater
+  * Outlet probe
+    * Center in exhaust stream
+    * Strain-relieve the lead
+  * Reference junction
+    * Shield from fan wash
+    * Log ambient drift
+* Channel checkout
+  * Read back channel names
+  * Check polarity at terminals
+  * Save raw sample trace
+
+## Timing ledger
+
+Signal   Observable
+------   ----------
+Trigger  First crossing
+Relay    Contact opening
+Fan      Airflow reversal
+Reset    Stable restart
+Fault    Alarm latch
+
+## Cold soak
+* Stabilize the empty chamber
+* Shut the service hatch
+* Mark the start of soak
+* Wait for flat inlet trace
+* Arm trip capture
+* Hold demand constant
+* Confirm baseline airflow
+* Save the cold trace
+* Annotate relay chatter
+* Record the chamber humidity
+* Log the soak interruption
+
+## Load step
+* Warm the installed load
+* Record the heater state
+* Apply the commanded step
+* Retain pretrigger samples
+* Track outlet overshoot
+* Note peak blower current
+* Read the settling trace
+* Archive the loaded run
+* Keep the fixture serial
+* Verify the demand reset
+
+## Airflow path
+![[#^flow]]
+* Sensor reports inlet temperature
+* Controller drives the damper
+* Damper meters the exhaust
+* Exhaust carries heat away
+
+## Field handling
+* Keep cables outside duct
+* Label both probe ends
+* Stow the reference lead
+* Bag the spare fuse
+* Inspect the inlet screen
+* Clean the shutter track
+* Verify return spring seating
+* Mark the enclosure latch
+* Close the sample log
+* Review the alarm history
+
+## Independent exception
+] Door-open data does not qualify for acceptance  rel:ortho
+
+## Deployment status
+* The bypass is proposed for maintenance only
+* The relay is deployed in the bench rig
+* The alarm latch remains active during cooldown
+* The controller does not clear latched faults
+
+## Acceptance record
+* Enter chamber serial
+* Preserve board revision label
+* Record sensor lot codes
+* Note harness replacement date
+* File calibration certificate
+* Attach inlet photograph
+* Attach outlet photograph
+* Flag missing trace channels
+* Record open service tickets
+* Save technician handoff note
+* Mark review status
+* Archive the signed release
+
+## Closeout conditions
+* Restore the test jumper
+* Confirm normal heater command
+* Reinstall the access cover
+* Label the tested harness
+* Report outstanding rework
+* Return chamber to standby
+
+## Sheet
+* meta: Bench release | HVAC
+* mode: handbook
+* preset: dcp7055
+* brand: none
+* policy: One balanced page
+* geometry: Airflow schematic in right rail
+* shrink: Omit secondary handling notes if tight
+* cut_order: Handling notes before acceptance checks
+* restore: Cold trace and fixture log examples
+
+```plot ^flow
+{"kind":"flow","nodes":["Sensor","Controller","Damper","Exhaust"],"edges":[[0,1],[1,2],[2,3]],"caption":"Airflow control signal path"}
+```
+````
+```typst
+#masthead(doc-title, [Bench release | HVAC])
+#twocol(split: (50%, 50%), [
+#sec[Qualification limits]
+- Trip A at ≤10 ms in cold mode
+- Trip B at >5 ms under load
+- Gain: +3.37 pp
+- Passband: 2–8 kHz
+- Conversion: K = C + 273.15
+
+#sec[Sensor checklist]
+- Bench setup
+  - Inlet probe
+    - Seat against metal
+    - Route lead away from heater
+  - Outlet probe
+    - Center in exhaust stream
+    - Strain-relieve the lead
+  - Reference junction
+    - Shield from fan wash
+    - Log ambient drift
+- Channel checkout
+  - Read back channel names
+  - Check polarity at terminals
+  - Save raw sample trace
+
+#sec[Timing ledger]
+#ltable(columns: 2, [Signal], [Observable],
+  [Trigger], [First crossing],
+  [Relay], [Contact opening],
+  [Fan], [Airflow reversal],
+  [Reset], [Stable restart],
+  [Fault], [Alarm latch],
+)
+
+#sec[Cold soak]
+- Stabilize the empty chamber
+- Shut the service hatch
+- Mark the start of soak
+- Wait for flat inlet trace
+- Arm trip capture
+- Hold demand constant
+- Confirm baseline airflow
+- Save the cold trace
+- Annotate relay chatter
+- Record the chamber humidity
+- Log the soak interruption
+
+#sec[Load step]
+- Warm the installed load
+- Record the heater state
+- Apply the commanded step
+- Retain pretrigger samples
+- Track outlet overshoot
+- Note peak blower current
+- Read the settling trace
+- Archive the loaded run
+- Keep the fixture serial
+- Verify the demand reset
+], [
+#sec[Airflow path]
+#fig(image("flow.svg", width: 100%), caption: [Airflow control signal path])
+- Sensor reports inlet temperature
+- Controller drives the damper
+- Damper meters the exhaust
+- Exhaust carries heat away
+
+#sec[Field handling]
+- Keep cables outside duct
+- Label both probe ends
+- Stow the reference lead
+- Bag the spare fuse
+- Inspect the inlet screen
+- Clean the shutter track
+- Verify return spring seating
+- Mark the enclosure latch
+- Close the sample log
+- Review the alarm history
+
+#sec[Independent exception]
+#tint[Door-open data does not qualify for acceptance]
+
+#sec[Deployment status]
+- The bypass is proposed for maintenance only
+- The relay is deployed in the bench rig
+- The alarm latch remains active during cooldown
+- The controller does not clear latched faults
+
+#sec[Acceptance record]
+- Enter chamber serial
+- Preserve board revision label
+- Record sensor lot codes
+- Note harness replacement date
+- File calibration certificate
+- Attach inlet photograph
+- Attach outlet photograph
+- Flag missing trace channels
+- Record open service tickets
+- Save technician handoff note
+- Mark review status
+- Archive the signed release
+
+#sec[Closeout conditions]
+- Restore the test jumper
+- Confirm normal heater command
+- Reinstall the access cover
+- Label the tested harness
+- Report outstanding rework
+- Return chamber to standby
+])
+```

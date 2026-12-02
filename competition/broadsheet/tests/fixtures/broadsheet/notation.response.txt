@@ -1,0 +1,36 @@
+````kos
+# kospec-sheet v0.1.4
+  = extends kospecore + kospec-mixing
+  * double-space suffixes; ![[#^id]] cites a plot; ## Sheet holds layout
+# KOS NOTATION REFERENCE
+## Literal notation
+* The `rel:xor` suffix marks exclusive choices
+* The `[[#^flow]]` reference names a local anchor
+## Layout binding
+* A section heading names a topic
+* A table heading identifies a field
+* An example qualifies its parent
+## Sheet
+* meta: Syntax reference
+* mode: briefing
+* preset: dcp7055
+* brand: none
+* policy: One page
+* geometry: Equal rails
+* shrink: Keep syntax quotations
+* cut_order: Keep definitions
+* restore: Examples of use
+````
+```typst
+#masthead(doc-title, [Syntax reference])
+#twocol([
+#sec[Literal notation]
+- The `rel:xor` suffix marks exclusive choices
+- The `[[#^flow]]` reference names a local anchor
+], [
+#sec[Layout binding]
+- A section heading names a topic
+- A table heading identifies a field
+- An example qualifies its parent
+])
+```

@@ -1,0 +1,4 @@
+{
+  "mode": "briefing",
+  "source": "## Literal notation\nThe `rel:xor` suffix marks exclusive choices.\nThe `[[#^flow]]` reference names a local anchor.\n## Layout binding\nA section heading names a topic.\nA table heading identifies a field.\nAn example qualifies its parent."
+}

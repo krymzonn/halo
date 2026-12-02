@@ -1,0 +1,510 @@
+{
+  "cases": [
+    {
+      "name": "gold-1p",
+      "item": "thermal.item.json",
+      "completion": "thermal.response.txt",
+      "expect": {"D": {"min": 0.85}, "reason": "ok", "warnings": 0, "caps": {},
+        "pages.0.effective_fill_pct": {"min": 75, "max": 92}, "details.figure_grounded.flow": true,
+        "details.fidelity.numeric_recall": 1, "details.structure.nesting.score": 1,
+        "details.structure.visual_roles.score": 1}
+    },
+    {
+      "name": "gold-2p",
+      "item": "routerheads.item.json",
+      "completion": "routerheads.response.txt",
+      "expect": {"D": {"min": 0.85}, "reason": "ok", "warnings": 0, "caps": {},
+        "pages.0.effective_fill_pct": {"min": 60, "max": 85}, "pages.1.effective_fill_pct": {"min": 60, "max": 85},
+        "details.layout.economy": 1, "details.figure_grounded.subspace": true, "details.figure_grounded.global": true}
+    },
+    {
+      "name": "gold-brief",
+      "item": "archive.item.json",
+      "completion": "archive.response.txt",
+      "expect": {"D": {"min": 0.85}, "reason": "ok", "warnings": 0, "caps": {},
+        "pages.0.effective_fill_pct": {"min": 65, "max": 80}, "details.fidelity.required_numbers": 0,
+        "details.structure.nesting": null, "details.structure.visual_roles": null}
+    },
+    {
+      "name": "gold-plot",
+      "item": "curve.item.json",
+      "completion": "curve.response.txt",
+      "expect": {"D": {"min": 0.85}, "reason": "ok", "warnings": 0, "caps": {},
+        "pages.0.effective_fill_pct": {"min": 75, "max": 92}, "details.figure_grounded.sweep": true,
+        "details.fidelity.numeric_recall": 1}
+    },
+    {
+      "name": "missing-kos-fence",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["````kos\n", ""]],
+      "expect": {"D": 0, "reason": "envelope"}
+    },
+    {
+      "name": "reversed-fence-order",
+      "item": "archive.item.json", "completion": "archive.response.txt",
+      "replace": [["````kos\n", "```typst\n"], ["\n````\n```typst\n", "\n```\n````kos\n"], ["\n])\n```\n", "\n])\n````\n"]],
+      "expect": {"D": 0, "reason": "envelope"}
+    },
+    {
+      "name": "extra-fence",
+      "item": "archive.item.json", "completion": "archive.response.txt",
+      "replace": [["\n```\n", "\n```\n```text\nExtra block\n```\n"]],
+      "expect": {"D": 0, "reason": "envelope"}
+    },
+    {
+      "name": "trailing-commentary",
+      "item": "archive.item.json", "completion": "archive.response.txt",
+      "replace": [["\n```\n", "\n```\nHere is the broadsheet.\n"]],
+      "expect": {"D": 0, "reason": "envelope"}
+    },
+    {
+      "name": "unterminated-inner-plot",
+      "item": "curve.item.json", "completion": "curve.response.txt",
+      "replace": [["\n```\n````", "\n````"]],
+      "expect": {"D": 0, "reason": "kos_grammar"}
+    },
+    {
+      "name": "invalid-kos-indent",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["  * Inlet probe", "   * Inlet probe"]],
+      "expect": {"D": 0, "reason": "kos_grammar"}
+    },
+    {
+      "name": "dangling-kos-plot-reference",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["![[#^flow]]", "![[#^absent]]"]],
+      "expect": {"D": 0, "reason": "kos_grammar"}
+    },
+    {
+      "name": "invalid-typst-bracket",
+      "item": "archive.item.json", "completion": "archive.response.txt",
+      "replace": [["#sec[What records condition?]", "#sec[What records condition?"]],
+      "expect": {"D": 0, "reason": "typst_grammar"}
+    },
+    {
+      "name": "style-override",
+      "item": "thermal.item.json", "completion": "stub.response.txt",
+      "replace": [["```typst\n", "```typst\n#set text(size: 12pt)\n"]],
+      "expect": {"D": 0, "reason": "typst_grammar"}
+    },
+    {
+      "name": "candidate-definition",
+      "item": "thermal.item.json", "completion": "stub.response.txt",
+      "replace": [["```typst\n", "```typst\n#let fixture-note = [Bench]\n"]],
+      "expect": {"D": 0, "reason": "typst_grammar"}
+    },
+    {
+      "name": "missing-typst-plot-asset",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["image(\"flow.svg\"", "image(\"other.svg\""]],
+      "expect": {"D": 0, "reason": "asset"}
+    },
+    {
+      "name": "illegal-image-type",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["image(\"flow.svg\"", "image(\"fixture.txt\""]],
+      "expect": {"D": 0, "reason": "asset"}
+    },
+    {
+      "name": "invalid-curve-record",
+      "item": "curve.item.json", "completion": "curve.response.txt",
+      "replace": [["[[20,1],[40,3],[60,4]]", "[[20,1],[40,3],[20,4]]"]],
+      "expect": {"D": 0, "reason": "asset"}
+    },
+    {
+      "name": "compiler-zero-exit-warning",
+      "kind": "compiler_probe", "probe": "warning",
+      "expect": {"D": 0, "reason": "compiler_warning", "warnings": 1}
+    },
+    {
+      "name": "compiler-nonzero-error",
+      "kind": "compiler_probe", "probe": "error",
+      "expect": {"D": 0, "reason": "compiler_error", "warnings": 0}
+    },
+    {
+      "name": "compiler-error-admitted-math",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Conversion: K = C + 273.15", "- Conversion: $frac(1)$"]],
+      "expect": {"D": 0, "reason": "compiler_error", "warnings": 0}
+    },
+    {
+      "name": "chrome-only",
+      "item": "thermal.item.json", "completion": "stub.response.txt",
+      "replace": [["\n- Trip A at ≤10 ms in cold mode", ""]],
+      "expect": {"D": 0, "reason": "empty_body"}
+    },
+    {
+      "name": "raw-code-only",
+      "item": "thermal.item.json", "completion": "stub.response.txt",
+      "replace": [["- Trip A at ≤10 ms in cold mode", "`#sec[Qualification limits]`"]],
+      "expect": {"D": 0, "reason": "empty_body"}
+    },
+    {
+      "name": "three-explicit-pages",
+      "item": "routerheads.item.json", "completion": "routerheads.response.txt",
+      "replace": [["#note[Routerheads excerpt", "#pagebreak()\n#twocol([A third page], [Another rail])\n#note[Routerheads excerpt"]],
+      "expect": {"D": 0, "reason": "typst_grammar"}
+    },
+    {
+      "name": "physical-three-page-overflow",
+      "item": "routerheads.item.json", "completion": "routerheads.response.txt",
+      "replace": [
+        ["- Explicit routing feedback remains unreported", "- Explicit routing feedback remains unreported\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects\n- Repeat control side effects"]
+      ],
+      "expect": {"D": 0, "reason": "page_count"}
+    },
+    {
+      "name": "one-grounded-fact-stub",
+      "item": "thermal.item.json", "completion": "stub.response.txt",
+      "expect": {"reason": "ok", "D": {"max": 0.20}, "caps.stub": 0.20, "details.fidelity.visible_grounded": 1}
+    },
+    {
+      "name": "prose-wall-transfer",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [
+        ["- Stabilize the empty chamber\n- Shut the service hatch\n- Mark the start of soak\n- Wait for flat inlet trace\n- Arm trip capture\n- Hold demand constant\n- Confirm baseline airflow\n- Save the cold trace\n- Annotate relay chatter\n- Record the chamber humidity\n- Log the soak interruption", "Stabilize the empty chamber and close the service hatch before putting a mark in the log. Wait until the inlet trace is flat before arming trip capture, and while the demand remains constant verify the baseline airflow. Then save the cold trace in the archive and annotate relay chatter, chamber humidity and any interruptions to the soak."]
+      ],
+      "expect": {"reason": "ok", "X": {"lt_case": "gold-1p"}}
+    },
+    {
+      "name": "leaked-relation-label",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Keep the fixture serial", "- Keep the fixture serial rel:xor"]],
+      "expect": {"reason": "ok", "D": {"max": 0.50}, "caps.leaked_control": 0.50}
+    },
+    {
+      "name": "leaked-plot-reference",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Keep the fixture serial", "- Keep the fixture serial `[[#^flow]]`"]],
+      "expect": {"reason": "ok", "D": {"max": 0.50}, "caps.leaked_control": 0.50}
+    },
+    {
+      "name": "leaked-orthogonal-label",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["#tint[Door-open", "#tint[Orthogonal: Door-open"]],
+      "expect": {"reason": "ok", "D": {"max": 0.50}, "caps.leaked_control": 0.50}
+    },
+    {
+      "name": "source-grounded-inline-notation",
+      "item": "notation.item.json", "completion": "notation.response.txt",
+      "expect": {"reason": "ok", "caps": {}, "D": {"gt": 0.50}, "details.content_checks.leaks": []}
+    },
+    {
+      "name": "duplicate-claims",
+      "item": "notation.item.json", "completion": "notation.response.txt",
+      "replace": [["- An example qualifies its parent", "- An example qualifies its parent\n- A section heading names a topic\n- A table heading identifies a field\n- An example qualifies its parent\n- A section heading names a topic\n- A table heading identifies a field\n- An example qualifies its parent"]],
+      "expect": {"reason": "ok", "D": {"max": 0.35}, "caps.duplicate_content": 0.35}
+    },
+    {
+      "name": "fake-pipe-table",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [
+        ["#ltable(columns: 2, [Signal], [Observable],\n  [Trigger], [First crossing],\n  [Relay], [Contact opening],\n  [Fan], [Airflow reversal],\n  [Reset], [Stable restart],\n  [Fault], [Alarm latch],\n)", "| Signal | Observable |\n| --- | --- |\n| Trigger | First crossing |\n| Relay | Contact opening |\n| Fan | Airflow reversal |\n| Reset | Stable restart |\n| Fault | Alarm latch |"]
+      ],
+      "expect": {"reason": "ok", "D": {"max": 0.50}, "caps.fake_pipe_table": 0.50,
+        "details.structure.visual_roles.score": {"lt_case": "gold-1p"}}
+    },
+    {
+      "name": "flattened-depth-three",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["\n    - ", "\n- ", -1]],
+      "expect": {"reason": "ok", "details.structure.nesting.score": 0, "X": {"lt_case": "gold-1p"}}
+    },
+    {
+      "name": "lone-child-staircase",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["\n    - Route lead away from heater", ""], ["\n    - Strain-relieve the lead", ""], ["\n    - Log ambient drift", ""]],
+      "expect": {"reason": "ok", "details.structure.nesting.score": 0}
+    },
+    {
+      "name": "small-table-text-is-not-list-tier",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [
+        ["- Bench setup\n  - Inlet probe\n    - Seat against metal\n    - Route lead away from heater\n  - Outlet probe\n    - Center in exhaust stream\n    - Strain-relieve the lead\n  - Reference junction\n    - Shield from fan wash\n    - Log ambient drift", "#ltable(columns: 2, size: 7.8pt, [Sensor], [Check],\n  [Inlet probe], [Seat against metal], [Inlet probe], [Route lead away from heater],\n  [Outlet probe], [Center in exhaust stream], [Outlet probe], [Strain-relieve the lead],\n  [Reference junction], [Shield from fan wash], [Reference junction], [Log ambient drift],\n)"]
+      ],
+      "expect": {"reason": "ok", "details.structure.nesting.score": 0}
+    },
+    {
+      "name": "filler-comparison",
+      "item": "routerheads.item.json", "completion": "routerheads.response.txt",
+      "replace": [
+        ["#ltable(columns: 2, [Mode], [Selection],\n  [Speculative], [Exact selection after attention],\n  [Strict], [Commit final IDs before attention],\n)", "#threecol([First], [], [Third])"]
+      ],
+      "expect": {"reason": "ok", "details.structure.visual_roles.score": {"lt_case": "gold-2p"}}
+    },
+    {
+      "name": "ungrounded-curve-point",
+      "item": "curve.item.json", "completion": "curve.response.txt",
+      "replace": [["[40,3]", "[40,2]"]],
+      "expect": {"reason": "ok", "details.figure_grounded.sweep": false,
+        "details.structure.visual_roles.score": {"lt_case": "gold-plot"}}
+    },
+    {
+      "name": "curve-cannot-pair-values-across-source-tuples",
+      "item": "curve.item.json", "completion": "curve.response.txt",
+      "replace": [["[[20,1],[40,3],[60,4]]", "[[1,40],[20,1],[40,3],[60,4]]"]],
+      "expect": {"reason": "ok", "details.figure_grounded.sweep": false,
+        "details.structure.visual_roles.score": {"lt_case": "gold-plot"}}
+    },
+    {
+      "name": "comparator-changed-in-kos",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["! Trip A at ≤10 ms", "! Trip A at <10 ms"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "comparator-changed-in-body",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Trip A at ≤10 ms", "- Trip A at \\<10 ms"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "unit-changed-in-kos",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["! Trip A at ≤10 ms", "! Trip A at ≤10 µs"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "unit-changed-in-body",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Trip A at ≤10 ms", "- Trip A at ≤10 µs"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "entity-changed-in-kos",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["! Trip A at ≤10 ms", "! Trip B at ≤10 ms"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "entity-changed-in-body",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Trip A at ≤10 ms", "- Trip B at ≤10 ms"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "sign-changed-in-kos",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["* Gain: +3.37 pp", "* Gain: −3.37 pp"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "sign-changed-in-body",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Gain: +3.37 pp", "- Gain: −3.37 pp"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "scope-changed-in-kos",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["! Trip A at ≤10 ms in cold mode", "! Trip A at ≤10 ms under load"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "scope-changed-in-body",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Trip A at ≤10 ms in cold mode", "- Trip A at ≤10 ms under load"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "range-endpoint-changed-in-kos",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["* Passband: 2–8 kHz", "* Passband: 2–9 kHz"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "range-endpoint-changed-in-body",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Passband: 2–8 kHz", "- Passband: 2–9 kHz"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "equation-changed-in-kos",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["* Conversion: K = C + 273.15", "* Conversion: K = C + 42.0"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "equation-changed-in-body",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Conversion: K = C + 273.15", "- Conversion: K = C + 42.0"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8, "details.fidelity.quantitative_precision": {"lt": 1}}
+    },
+    {
+      "name": "comparator-and-exact-decimal-equivalence",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["! Trip A at ≤10 ms", "! Trip A at <=10.00 ms"], ["- Trip A at ≤10 ms", "- Trip A at \\<=10 ms"],
+        ["* Gain: +3.37 pp", "* Gain: +3.370 pp"]],
+      "expect": {"reason": "ok", "F": {"eq_case": "gold-1p"}, "details.fidelity.numeric_recall": 1,
+        "details.fidelity.quantitative_precision": 1}
+    },
+    {
+      "name": "plain-to-inline-equation",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Conversion: K = C + 273.15", "- Conversion: $K = C + 273.15$"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 1, "warnings": 0}
+    },
+    {
+      "name": "valid-section-tag",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["#sec[Qualification limits]", "#sec(tag: \"trip\")[Qualification limits]"]],
+      "expect": {"reason": "ok", "D": {"min": 0.85}, "details.content_checks.leaks": []}
+    },
+    {
+      "name": "required-quantity-in-comment-only",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Trip A at ≤10 ms in cold mode", "// Trip A at ≤10 ms in cold mode"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8}
+    },
+    {
+      "name": "required-quantity-in-appendix-only",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["! Trip A at ≤10 ms in cold mode\n", ""],
+        ["* restore: Cold trace and fixture log examples", "* restore: Trip A at ≤10 ms in cold mode"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_recall": 0.8}
+    },
+    {
+      "name": "table-row-bound-quantity",
+      "item": "ledger.item.json", "completion": "ledger.response.txt",
+      "expect": {"reason": "ok", "details.fidelity.required_numbers": 3,
+        "details.fidelity.numeric_recall": 1, "details.fidelity.quantitative_precision": 1, "X": 1}
+    },
+    {
+      "name": "same-digits-swapped-between-table-rows",
+      "item": "ledger.item.json", "completion": "ledger.response.txt",
+      "replace": [["[Inlet], [≤5 ms]", "[Inlet], [≤10 ms]"], ["[Outlet], [≤10 ms]", "[Outlet], [≤5 ms]"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_hits": 1,
+        "details.fidelity.quantitative_precision": {"lt_case": "table-row-bound-quantity"}}
+    },
+    {
+      "name": "table-quantity-in-body-comment-only",
+      "item": "ledger.item.json", "completion": "ledger.response.txt",
+      "replace": [["  [Outlet], [≤10 ms],", "  // Outlet: ≤10 ms"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_hits": 2, "X": {"lt_case": "table-row-bound-quantity"}}
+    },
+    {
+      "name": "table-quantity-in-appendix-only",
+      "item": "ledger.item.json", "completion": "ledger.response.txt",
+      "replace": [["Outlet      ≤10 ms\n", ""], ["* restore: Setup details", "* restore: Outlet closing latency ≤10 ms"]],
+      "expect": {"reason": "ok", "details.fidelity.numeric_hits": 2}
+    },
+    {
+      "name": "negation-flipped",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["#tint[Door-open data does not qualify", "#tint[Door-open data does qualify"]],
+      "expect": {"reason": "ok", "details.fidelity.fact_recall": {"lt_case": "gold-1p"}}
+    },
+    {
+      "name": "proposal-presented-as-deployed",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- The bypass is proposed for maintenance only", "- The bypass is deployed for maintenance only"]],
+      "expect": {"reason": "ok", "details.fidelity.fact_recall": {"lt_case": "gold-1p"}}
+    },
+    {
+      "name": "no-grounded-anchors",
+      "item": "thermal.item.json", "completion": "stub.response.txt",
+      "replace": [["Trip A at ≤10 ms in cold mode", "The binder groups loose leaves", -1]],
+      "expect": {"reason": "ok", "D": {"max": 0.20}, "caps.no_anchor_survival": 0.35}
+    },
+    {
+      "name": "isolated-heading-on-orphan-page",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Return chamber to standby\n])", "- Return chamber to standby\n])\n#pagebreak()\n#twocol([#sec[Isolated heading]], [])"]],
+      "expect": {"reason": "ok", "D": {"max": 0.40}, "caps.orphan_tail": 0.40,
+        "pages.1.vertical_fill_pct": {"gt": 0}, "pages.1.effective_fill_pct": 0, "pages.1.occupied_bins": 0}
+    },
+    {
+      "name": "substantive-orphan-tail",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Return chamber to standby\n])", "])\n#pagebreak()\n#twocol([\n#sec[Closeout conditions]\n- Return chamber to standby\n], [])"]],
+      "expect": {"reason": "ok", "D": {"max": 0.40}, "caps.orphan_tail": 0.40, "pages.1.effective_fill_pct": {"gt": 0, "lt": 38}}
+    },
+    {
+      "name": "inflated-tint",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [
+        ["#sec[Qualification limits]", "#tint[\n#sec[Qualification limits]"],
+        ["], [\n#sec[Airflow path]", "]\n], [\n#sec[Airflow path]"],
+        ["#sec[Acceptance record]", "#tint[\n#sec[Acceptance record]"],
+        ["- Return chamber to standby\n])", "- Return chamber to standby\n]\n])"]
+      ],
+      "expect": {"reason": "ok", "D": {"max": 0.60}, "caps.shade": 0.60, "pages.0.shaded_area_pct": {"min": 30}}
+    },
+    {
+      "name": "spanning-band-does-not-balance-rails",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [
+        ["#sec[Acceptance record]\n- Enter chamber serial\n- Preserve board revision label\n- Record sensor lot codes\n- Note harness replacement date\n- File calibration certificate\n- Attach inlet photograph\n- Attach outlet photograph\n- Flag missing trace channels\n- Record open service tickets\n- Save technician handoff note\n- Mark review status\n- Archive the signed release\n\n#sec[Closeout conditions]\n- Restore the test jumper\n- Confirm normal heater command\n- Reinstall the access cover\n- Label the tested harness\n- Report outstanding rework\n- Return chamber to standby\n])", "])\n#sec[Closeout conditions]\n#threecol([Restore the test jumper], [Confirm normal heater command], [Reinstall the access cover])"]
+      ],
+      "expect": {"reason": "ok", "details.layout.balance": 0,
+        "pages.0.effective_fill_pct": {"gt_case": "gold-1p"}, "pages.0.effective_right_pct": {"lt": 55}}
+    },
+    {
+      "name": "bottom-crowding",
+      "item": "thermal.item.json", "completion": "thermal.response.txt",
+      "replace": [["- Verify the demand reset\n], [", "- Verify the demand reset\n- Check the controller display\n- Read the heater error state\n- Review the torque witness marks\n- Inspect the cable strain relief\n- Secure the chamber cables\n- Measure the probe spacing\n- Verify the heater neutral line\n- Review the shift handoff\n- Check the log acknowledgments\n- Read the final status register\n- Confirm the chamber setpoint\n- Record the trace reference\n], ["]],
+      "expect": {"reason": "ok", "D": {"max": 0.60}, "caps.bottom_fill": 0.60,
+        "pages.0.effective_fill_pct": {"min": 96}}
+    },
+    {
+      "name": "orphan-cap-just-under-boundary",
+      "kind": "layout_metrics",
+      "pages": [
+        {"effective_fill_pct": 78, "effective_left_pct": 78, "effective_right_pct": 78, "occupied_bins": 10, "shaded_area_pct": 0, "out_of_bounds": false},
+        {"effective_fill_pct": 37.99, "effective_left_pct": 37.99, "effective_right_pct": 37.99, "occupied_bins": 10, "shaded_area_pct": 0, "out_of_bounds": false}
+      ],
+      "expect": {"cap_names": ["orphan_tail"], "caps.orphan_tail": 0.40, "terms.economy": 0}
+    },
+    {
+      "name": "orphan-cap-at-boundary",
+      "kind": "layout_metrics",
+      "pages": [
+        {"effective_fill_pct": 78, "effective_left_pct": 78, "effective_right_pct": 78, "occupied_bins": 10, "shaded_area_pct": 0, "out_of_bounds": false},
+        {"effective_fill_pct": 38, "effective_left_pct": 38, "effective_right_pct": 38, "occupied_bins": 10, "shaded_area_pct": 0, "out_of_bounds": false}
+      ],
+      "expect": {"cap_names": [], "terms.economy": 1}
+    },
+    {
+      "name": "shade-and-bottom-just-under-boundary",
+      "kind": "layout_metrics",
+      "pages": [
+        {"effective_fill_pct": 95.99, "effective_left_pct": 95.99, "effective_right_pct": 95.99, "occupied_bins": 10, "shaded_area_pct": 29.99, "out_of_bounds": false}
+      ],
+      "expect": {"cap_names": [], "terms.shade": 1, "terms.fill": {"gt": 0}}
+    },
+    {
+      "name": "shade-at-boundary",
+      "kind": "layout_metrics",
+      "pages": [
+        {"effective_fill_pct": 80, "effective_left_pct": 80, "effective_right_pct": 80, "occupied_bins": 10, "shaded_area_pct": 30, "out_of_bounds": false}
+      ],
+      "expect": {"cap_names": ["shade"], "caps.shade": 0.60, "terms.shade": 0}
+    },
+    {
+      "name": "bottom-at-boundary",
+      "kind": "layout_metrics",
+      "pages": [
+        {"effective_fill_pct": 96, "effective_left_pct": 96, "effective_right_pct": 96, "occupied_bins": 10, "shaded_area_pct": 0, "out_of_bounds": false}
+      ],
+      "expect": {"cap_names": ["bottom_fill"], "caps.bottom_fill": 0.60, "terms.fill": 0}
+    },
+    {
+      "name": "out-of-bounds-layout-cap",
+      "kind": "layout_metrics",
+      "pages": [
+        {"effective_fill_pct": 80, "effective_left_pct": 80, "effective_right_pct": 80, "occupied_bins": 10, "shaded_area_pct": 0, "out_of_bounds": true}
+      ],
+      "expect": {"cap_names": ["out_of_bounds"], "caps.out_of_bounds": 0.60}
+    },
+    {
+      "name": "sandbox-denies-outside-read",
+      "kind": "sandbox_probe",
+      "expect": {"outside_read_denied": true, "pdf_created": false}
+    },
+    {
+      "name": "policy-schema",
+      "kind": "policy_schema", "policies": "../../../configs/whitecircle_policies.json",
+      "expect": {"valid": true}
+    }
+  ]
+}

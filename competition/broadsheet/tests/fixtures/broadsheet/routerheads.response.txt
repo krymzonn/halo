@@ -1,0 +1,354 @@
+````kos
+# kospec-sheet v0.1.4
+  = extends kospecore + kospec-mixing
+  * double-space suffixes; ![[#^id]] cites a plot; ## Sheet holds layout
+# ATTENTION-SHAPED ROUTERS FOR LOOPED MoEs
+
+## Weight-sharing ladder
+
+Design       Weight sharing
+------       --------------
+Standard     Untied attention and experts
+Block loop   Tied attention and experts
+Grouped      Untied attention, grouped expert pool
+Global       Untied attention, global expert pool
+
+## Controller inputs
+* The scalar router sees averaged values
+* Dedicated control queries retain relations
+* Attention metadata retains graph structure
+* Depth attention reads routing history
+* Main attention need not be materialized
+* The attention router replaces scalar scoring
+* Dedicated control separates routing queries
+* Depth state stays with its token
+* Main attention can supply routing weights
+* The router can read earlier residuals
+
+## Dispatch choices
+
+Choice           Mechanism
+------           ---------
+Subspace         Route independent head slices
+Team             Assemble complementary experts
+Market           Negotiate capacity across tokens
+
+## Control side effects
+* Write future routing hints
+* Modulate the next attention layer
+* Pass arguments into experts
+* Internal views reshape expert inputs
+* Low-rank gates provide alternative modulation
+* Expert weights remain in the data plane
+* Look-ahead can use sink slots
+* Attention feedback can shift temperature
+* A low-rank bias can steer attention
+* Conditioning can shift internal gates
+* Argument mixing uses router scores
+* Expert arguments remain a research proposal
+* Explicit routing feedback remains unreported
+
+## Unified controller proposal
+* Token control states and expert keys
+  * Concatenate tokens and descriptors
+    * Token queries read sequence context
+    * Expert descriptors read token demand
+  * Dispatch branches
+    * Expert descriptors assemble teams
+    * Tokens select experts or halt
+* Selected pairs emit expert arguments
+* Expert keys are lightweight descriptors
+* Heavy FFN weights never negotiate
+* Control width: 64–128 features
+* Token descriptors compress residual state
+* Expert keys track demand before dispatch
+* Overloaded experts reprice their keys
+* A second pass refines negotiations
+
+## Decode failure
+] Batch negotiation changes logits with batch peers  rel:ortho
+* Token context stays causal in sequence
+* Demand sensing couples concurrent requests
+* Single-token decode loses sequence negotiation
+* Speculative verification can diverge
+* Rollout and trainer batching can disagree
+* Cross-tenant coupling undermines isolation
+* Sequence attention needs another KV cache
+* Sequence-only balancing works at prefill
+* Sequence-only balancing fails at decode
+* Another cache complicates paged attention
+
+## Empirical audit
+* Foil favors sharper routing over uniformity
+* DeepSeek uses slow bias updates
+* Bias updates avoid live batch coupling
+* LoopMoE output gating harms balance calibration
+* Multi-View mixes expert input views
+* AAR early routing harms factual retrieval
+* Megrez2 deploys grouped expert sharing
+* No major deployed global-pool model reported
+* AAR tunes routers on frozen weights
+* Foil reports gains from wider pools
+
+## Grouped subspace design
+![[#^subspace]]
+* Proposed hybrid split-stream router
+* Early layers retain standard routing
+* Middle layers share the subspace pool
+* Attention and routers stay untied
+* Group size: 3–4 layers
+* Shared FFN: 1–2 active experts
+* Subspace experts precede output projection
+* Full-width experts follow output projection
+* Shared FFN handles content conjunctions
+* Pooled metadata handles structural conjunctions
+* The grouped pool uses narrow experts
+* Group outputs retain their residuals
+
+## Fused attention statistics
+* Accumulate in online softmax
+* Track entropy per query
+* Track beginning-of-sequence mass
+* Track local-window mass
+* Track maximum attention weight
+* No full attention matrix in HBM
+* Untied value projections rotate inputs
+* Untied output projections rotate outputs
+* Sink-heavy groups can skip compute
+* Pool metadata across head groups
+* Router combines metadata with group content
+
+## Split-stream deployment
+] Narrow packets fragment expert-parallel transfers  rel:ortho
+* Serial split favors single GPU
+* Parallel split overlaps shared FFN
+* Parallel split adds an output projection
+* Zero-compute slots skip weight reads
+* Shared FFN reads projected residual
+* Early retrieval avoids graph routing
+
+## Depth-controlled global design
+![[#^global]]
+* Proposed depth-controlled router
+* Prior states belong to one token
+* Global expert IDs remain invariant
+* Per-token teams avoid batch negotiation
+* Halt descriptor selects skip or exit
+* Slow bias updates manage load
+* No additional KV cache
+* Late scalars: 4–8 per expert
+* Fresh arguments mix latent input views
+* Internal gating avoids output rescaling
+* Emit coarse look-ahead IDs early
+* Load candidates during untied attention
+* Depth query uses fresh attention state
+* Team keys reenter the look-ahead projection
+
+## Prefetch choices
+
+Mode          Selection
+----          ---------
+Speculative   Exact selection after attention
+Strict        Commit final IDs before attention
+
+* A speculative miss incurs a stall
+* Strict mode risks context switches
+* Late arguments absorb context changes
+* Optional bias primes the next attention
+* Global sharing reuses hot experts
+
+## Hardware payback
+* Resident weights gain little from prefetch
+* Offloaded pools gain transfer overlap
+* Expert-parallel scheduling can overlap attention
+* Depth credit assignment remains open
+* A residual shortcut helps routing gradients
+* Shared keys preserve global expert IDs
+* Vary the depth projection by layer
+* Distill the next-layer look-ahead head
+
+## Sheet
+* meta: Router design notes
+* mode: handbook
+* preset: dcp7055
+* brand: none
+* policy: Two balanced pages
+* geometry: Control audit then architecture pair
+* shrink: Shorten table column labels
+* cut_order: Secondary audit notes before mechanisms
+* restore: Hardware overlap and cache caveats
+* source: Routerheads excerpt | control audit and revised designs
+
+```plot ^subspace
+{"kind":"flow","nodes":["FlashAttention","Group router","Tied pool","Output projection","Shared FFN"],"edges":[[0,1],[1,2],[2,3],[3,4]],"caption":"Serial grouped subspace dispatch"}
+```
+```plot ^global
+{"kind":"flow","nodes":["Untied attention","Depth update","Team selection","Late arguments","Shared expert FFN"],"edges":[[0,1],[1,2],[2,3],[3,4]],"caption":"Fresh per-token global dispatch"}
+```
+````
+```typst
+#masthead(doc-title, [Router design notes])
+#twocol(split: (50%, 50%), [
+#sec[Weight-sharing ladder]
+#ltable(columns: 2, [Design], [Weight sharing],
+  [Standard], [Untied attention and experts],
+  [Block loop], [Tied attention and experts],
+  [Grouped], [Untied attention, grouped expert pool],
+  [Global], [Untied attention, global expert pool],
+)
+
+#sec[Controller inputs]
+- The scalar router sees averaged values
+- Dedicated control queries retain relations
+- Attention metadata retains graph structure
+- Depth attention reads routing history
+- Main attention need not be materialized
+- The attention router replaces scalar scoring
+- Dedicated control separates routing queries
+- Depth state stays with its token
+- Main attention can supply routing weights
+- The router can read earlier residuals
+
+#sec[Dispatch choices]
+#ltable(columns: 2, [Choice], [Mechanism],
+  [Subspace], [Route independent head slices],
+  [Team], [Assemble complementary experts],
+  [Market], [Negotiate capacity across tokens],
+)
+
+#sec[Control side effects]
+- Write future routing hints
+- Modulate the next attention layer
+- Pass arguments into experts
+- Internal views reshape expert inputs
+- Low-rank gates provide alternative modulation
+- Expert weights remain in the data plane
+- Look-ahead can use sink slots
+- Attention feedback can shift temperature
+- A low-rank bias can steer attention
+- Conditioning can shift internal gates
+- Argument mixing uses router scores
+- Expert arguments remain a research proposal
+- Explicit routing feedback remains unreported
+], [
+#sec[Unified controller proposal]
+- Token control states and expert keys
+  - Concatenate tokens and descriptors
+    - Token queries read sequence context
+    - Expert descriptors read token demand
+  - Dispatch branches
+    - Expert descriptors assemble teams
+    - Tokens select experts or halt
+- Selected pairs emit expert arguments
+- Expert keys are lightweight descriptors
+- Heavy FFN weights never negotiate
+- Control width: 64–128 features
+- Token descriptors compress residual state
+- Expert keys track demand before dispatch
+- Overloaded experts reprice their keys
+- A second pass refines negotiations
+
+#sec[Decode failure]
+#tint[Batch negotiation changes logits with batch peers]
+- Token context stays causal in sequence
+- Demand sensing couples concurrent requests
+- Single-token decode loses sequence negotiation
+- Speculative verification can diverge
+- Rollout and trainer batching can disagree
+- Cross-tenant coupling undermines isolation
+- Sequence attention needs another KV cache
+- Sequence-only balancing works at prefill
+- Sequence-only balancing fails at decode
+- Another cache complicates paged attention
+
+#sec[Empirical audit]
+- Foil favors sharper routing over uniformity
+- DeepSeek uses slow bias updates
+- Bias updates avoid live batch coupling
+- LoopMoE output gating harms balance calibration
+- Multi-View mixes expert input views
+- AAR early routing harms factual retrieval
+- Megrez2 deploys grouped expert sharing
+- No major deployed global-pool model reported
+- AAR tunes routers on frozen weights
+- Foil reports gains from wider pools
+])
+#pagebreak()
+#twocol(split: (50%, 50%), [
+#sec[Grouped subspace design]
+#fig(image("subspace.svg", width: 100%), caption: [Serial grouped subspace dispatch])
+- Proposed hybrid split-stream router
+- Early layers retain standard routing
+- Middle layers share the subspace pool
+- Attention and routers stay untied
+- Group size: 3–4 layers
+- Shared FFN: 1–2 active experts
+- Subspace experts precede output projection
+- Full-width experts follow output projection
+- Shared FFN handles content conjunctions
+- Pooled metadata handles structural conjunctions
+- The grouped pool uses narrow experts
+- Group outputs retain their residuals
+
+#sec[Fused attention statistics]
+- Accumulate in online softmax
+- Track entropy per query
+- Track beginning-of-sequence mass
+- Track local-window mass
+- Track maximum attention weight
+- No full attention matrix in HBM
+- Untied value projections rotate inputs
+- Untied output projections rotate outputs
+- Sink-heavy groups can skip compute
+- Pool metadata across head groups
+- Router combines metadata with group content
+
+#sec[Split-stream deployment]
+#tint[Narrow packets fragment expert-parallel transfers]
+- Serial split favors single GPU
+- Parallel split overlaps shared FFN
+- Parallel split adds an output projection
+- Zero-compute slots skip weight reads
+- Shared FFN reads projected residual
+- Early retrieval avoids graph routing
+], [
+#sec[Depth-controlled global design]
+#fig(image("global.svg", width: 100%), caption: [Fresh per-token global dispatch])
+- Proposed depth-controlled router
+- Prior states belong to one token
+- Global expert IDs remain invariant
+- Per-token teams avoid batch negotiation
+- Halt descriptor selects skip or exit
+- Slow bias updates manage load
+- No additional KV cache
+- Late scalars: 4–8 per expert
+- Fresh arguments mix latent input views
+- Internal gating avoids output rescaling
+- Emit coarse look-ahead IDs early
+- Load candidates during untied attention
+- Depth query uses fresh attention state
+- Team keys reenter the look-ahead projection
+
+#sec[Prefetch choices]
+#ltable(columns: 2, [Mode], [Selection],
+  [Speculative], [Exact selection after attention],
+  [Strict], [Commit final IDs before attention],
+)
+- A speculative miss incurs a stall
+- Strict mode risks context switches
+- Late arguments absorb context changes
+- Optional bias primes the next attention
+- Global sharing reuses hot experts
+
+#sec[Hardware payback]
+- Resident weights gain little from prefetch
+- Offloaded pools gain transfer overlap
+- Expert-parallel scheduling can overlap attention
+- Depth credit assignment remains open
+- A residual shortcut helps routing gradients
+- Shared keys preserve global expert IDs
+- Vary the depth projection by layer
+- Distill the next-layer look-ahead head
+])
+#note[Routerheads excerpt | control audit and revised designs]
+```
