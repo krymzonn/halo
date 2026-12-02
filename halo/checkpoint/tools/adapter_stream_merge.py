@@ -38,6 +38,7 @@ from halo.checkpoint.format import (
     TRAINING_PROVENANCE_FILE,
 )
 from halo.checkpoint.hub_layout import CheckpointNamespace
+from halo.checkpoint.loop_routing import reject_loop_routing_merge
 from halo.checkpoint.reading import (
     StreamingCheckpointReader,
     checkpoint_shard_files,
@@ -653,6 +654,7 @@ def merge_adapter_streaming(
     minimum."""
     reject_partial_checkpoint(adapter_dir)
     reject_in_place_conversion(adapter_dir, output_dir)
+    reject_loop_routing_merge(adapter_dir)
     config = read_adapter_config(adapter_dir)
     base_path = config.get("base_model_name_or_path")
     if not base_path:

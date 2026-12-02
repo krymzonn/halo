@@ -4,7 +4,7 @@ stock."""
 import logging
 
 from halo.optimizers.adamw_bf16 import adamw_bf16_optimizer_from_args
-from halo.optimizers.param_groups import build_tensor_type_grouped_optimizer
+from halo.optimizers.param_groups import build_tensor_type_grouped_optimizer, decay_groups
 from halo.optimizers.registry import (
     NAMED_OPTIMIZER_BUILDERS,
     STOCK_ADAMW_OPTIMIZERS,
@@ -56,8 +56,28 @@ def build_optimizer(
 ):
     """The toolkit's optimizer for this run, or ``None`` where the base Trainer's stock build applies."""
     optim = optim_name(args.optim)
+    control_lr = getattr(config, "loop_router_control_lr", None)
+    if control_lr is not None and (
+        config.world_size != 1 or config.has_custom_parallelism or getattr(args, "n_gpu", 0) > 1
+    ):
+        raise ValueError("loop_router_control_lr requires one process on one device with all parallel axes at 1.")
     if bf16_optimizer:
-        return adamw_bf16_optimizer_from_args(model, args, decay_parameters)
+        return adamw_bf16_optimizer_from_args(model, args, decay_parameters, loop_router_control_lr=control_lr)
+    if control_lr is not None:
+        if optim not in STOCK_ADAMW_OPTIMIZERS:
+            raise ValueError(
+                f"loop_router_control_lr is unsupported with optim={optim!r}. "
+                "Choose AdamWBF16 or stock torch AdamW, or unset the override."
+            )
+        groups = decay_groups(
+            model.named_parameters(),
+            decay_parameters,
+            args.weight_decay,
+            keep_empty=True,
+            loop_router_control_lr=control_lr,
+        )
+        optimizer_cls, optimizer_kwargs = get_optimizer_cls_and_kwargs(args, model)
+        return optimizer_cls(groups, **optimizer_kwargs)
     if optim in NAMED_OPTIMIZER_BUILDERS:
         return NAMED_OPTIMIZER_BUILDERS[optim][0](model, args, decay_parameters)
     # Stock SGD's foreach cannot mix FSDP2 DTensors with plain EP tensors; kept narrow to spare other optims.

@@ -22,6 +22,7 @@ from halo.checkpoint.adapters import (
     unmarked_merged_checkpoint_reason,
 )
 from halo.checkpoint.hub_layout import ModuleLayoutView
+from halo.checkpoint.loop_routing import has_loop_routing_manifest
 from halo.checkpoint.parallel.adapters import restore_adapters
 from halo.checkpoint.parallel.pp import restore_pp_stage_weights
 from halo.checkpoint.parallel.reading import joined_streaming_reader, reject_ep_sharded_resume
@@ -36,8 +37,14 @@ from halo.distributed.expert_parallel.moe_layer.expert_lora import model_has_exp
 from halo.distributed.fsdp import reshard_fsdp2_modules
 from halo.distributed.tensor_parallel.plain_params import hand_sliced_dims
 from halo.log import KEY_PREVIEW_COUNT
+from halo.models.families.inkling2_loop_routing import get_inkling2_loop_design
 from halo.models.introspection.param_roles import persistent_buffers
-from halo.models.introspection.unwrapping import find_peft_model, unwrap_framework_wrappers, unwrap_toolkit_wrappers
+from halo.models.introspection.unwrapping import (
+    base_transformers_model,
+    find_peft_model,
+    unwrap_framework_wrappers,
+    unwrap_toolkit_wrappers,
+)
 from halo.runtime.collectives import barrier, broadcast_from_rank0
 from halo.runtime.consensus import DeferredRankFailure, rank0_verdict, rank_consensus, run_on_rank0_raising_everywhere
 from halo.runtime.dtensor import copy_full_tensor
@@ -325,8 +332,12 @@ def _load_streamed(ctx: CheckpointLoadContext, checkpoint: str, model, *, for_be
     return True
 
 
-def _weight_files_present(checkpoint_dir: str) -> tuple[bool, bool]:
-    return has_whole_model_weight_file(checkpoint_dir), has_adapter_weight_file(checkpoint_dir)
+def _weight_files_present(checkpoint_dir: str) -> tuple[bool, bool, bool]:
+    return (
+        has_whole_model_weight_file(checkpoint_dir),
+        has_adapter_weight_file(checkpoint_dir),
+        has_loop_routing_manifest(checkpoint_dir),
+    )
 
 
 def load_resume_weights(
@@ -355,9 +366,14 @@ def load_resume_weights(
     trains_peft = find_peft_model(unwrapped) is not None
     if ctx.base_owns_whole_weight_load or not (trains_peft or isinstance(unwrapped, PreTrainedModel)):
         return False
-    whole_weights, adapter_weights = rank0_verdict(
+    whole_weights, adapter_weights, loop_manifest = rank0_verdict(
         partial(_weight_files_present, checkpoint_dir), f"Probing {checkpoint_dir} for model weights"
     )
+    if loop_manifest or (trains_peft and get_inkling2_loop_design(base_transformers_model(unwrapped)) is not None):
+        if whole_weights:
+            raise ValueError(f"Inkling 2 loop adapter resume requires an adapter-only checkpoint at {checkpoint_dir}.")
+        restore_adapters(checkpoint_dir, model, is_cp_mode=False)
+        return True
     if trains_peft:
         if whole_weights or not adapter_weights:
             return False

@@ -1,0 +1,310 @@
+"""Inkling 2 loop adapter manifests, immutable base identity and payload verification."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict
+from pathlib import Path
+from typing import get_args
+
+import torch
+from huggingface_hub.utils import validate_repo_id
+
+from halo.checkpoint.adapters import find_adapter_weight_file, read_adapter_config, read_adapter_keys
+from halo.checkpoint.atomic import staged_file
+from halo.checkpoint.format import ADAPTER_CONFIG_FILE, ADAPTER_SAFETENSORS_FILE
+from halo.checkpoint.weights_source import weights_read_at, weights_read_from
+from halo.models.families.inkling2_loop_routing import READOUT_RANK, LoopRouterMode, get_inkling2_loop_design
+from halo.models.introspection.config_access import text_config
+from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS, INKLING2_LOOP
+
+LOOP_ROUTING_MANIFEST_FILE = "router_design.json"
+_SCHEMA = 1
+_IMPLEMENTATION = "halo-inkling2-loop-routing-v1"
+_RUN_ATTR = "_inkling_loop_checkpoint_run"
+_HUB_COMMIT = re.compile(r"[0-9a-f]{40}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_RUN_DTYPES = frozenset({"float32", "bfloat16", "float16"})
+_STRING_FIELDS = ("base_model", "model_type", "router_mode", "attn_implementation", "dtype")
+_INT_FIELDS = ("core_start", "core_end", "num_passes", "hidden_size", "num_experts")
+_BOOL_FIELDS = ("tied_pass_control", "untied_loop_attn_lora", "use_grouped_gemm")
+_DIGEST_FIELDS = ("adapter_config_sha256", "adapter_weights_sha256")
+_MANIFEST_FIELDS = frozenset(
+    (
+        "schema",
+        "halo_implementation",
+        "base_revision",
+        "fixture_identity",
+        "message_readout_layers",
+        "readout_rank",
+        "cache_offsets",
+        "rms_norm_eps",
+        *_STRING_FIELDS,
+        *_INT_FIELDS,
+        *_BOOL_FIELDS,
+        *_DIGEST_FIELDS,
+    )
+)
+
+
+def stamp_loop_routing_run(base_model, *, use_grouped_gemm: bool, dtype: torch.dtype) -> None:
+    """Record the resolved expert path and run dtype of a loaded base."""
+    setattr(base_model, _RUN_ATTR, (use_grouped_gemm, str(dtype).removeprefix("torch.")))
+
+
+def get_loop_fixture_identity(base_model) -> str | None:
+    """An explicitly stamped immutable local fixture identity, or None."""
+    identity = getattr(base_model, "_inkling_loop_fixture_identity", None)
+    if identity is not None and (not isinstance(identity, str) or not identity.strip()):
+        raise ValueError("_inkling_loop_fixture_identity must be a nonempty string identifying the pristine base.")
+    return identity
+
+
+def has_loop_routing_manifest(adapter_dir: str) -> bool:
+    """Whether the directory has a manifest entry, including an unreadable or broken one."""
+    return os.path.lexists(os.path.join(adapter_dir, LOOP_ROUTING_MANIFEST_FILE))
+
+
+def is_loop_control_key(key: str) -> bool:
+    return "loop_router_control" in key.split(".")
+
+
+def _loop_markers(config: Mapping, keys: Iterable[str]) -> tuple[bool, bool]:
+    """Whether the config or payload names a loop control or a pass-indexed attention leaf."""
+    targets = config.get("target_modules") or ()
+    if isinstance(targets, str):
+        targets = (targets.replace(r"\.", "."),)
+    module_names = config.get("modules_to_save") or ()
+    if isinstance(module_names, str):
+        module_names = (module_names,)
+    paths = tuple(keys)
+    return (
+        any(is_loop_control_key(key) for key in (*module_names, *paths)),
+        any(
+            f".self_attn.{projection}.by_pass." in f".{key}."
+            for key in (*targets, *paths)
+            for projection in INKLING2_ATTENTION_LINEARS
+        ),
+    )
+
+
+def reject_loop_routing_merge(adapter_dir: str) -> None:
+    """Refuse folding pass-specific weights, even if the manifest is missing or unreadable."""
+    if not has_loop_routing_manifest(adapter_dir):
+        config = read_adapter_config(adapter_dir, missing_ok=True) or {}
+        if not any(_loop_markers(config, ())) and not any(_loop_markers({}, read_adapter_keys(adapter_dir))):
+            return
+    raise ValueError(
+        f"The Inkling 2 loop adapter at {adapter_dir} changes per-pass routing or attention and cannot be merged. "
+        "Load the unmerged adapter with competition/broadsheet/loop_adapter.py::load_loop_adapter."
+    )
+
+
+def _require_hub_identity(name: str, revision: str | None) -> None:
+    if not isinstance(revision, str) or not _HUB_COMMIT.fullmatch(revision):
+        raise ValueError(f"Base {name!r} has no verified loaded Hub commit. Load the base at its pinned revision.")
+    validate_repo_id(name)
+
+
+def _base_identity(base_model) -> tuple[str, str | None, str | None]:
+    name, revision = weights_read_from(base_model), weights_read_at(base_model)
+    fixture = get_loop_fixture_identity(base_model)
+    if not name:
+        raise ValueError("The adapter's live base has no loaded weight source. Load it from the pristine base.")
+    if os.path.isdir(name):
+        if revision is not None or fixture is None:
+            raise ValueError(
+                f"Local base {name!r} needs an explicit _inkling_loop_fixture_identity; a path is not a Hub revision."
+            )
+        return name, None, fixture
+    if fixture is not None:
+        raise ValueError(f"Fixture identity {fixture!r} belongs to a local base directory: {name!r} is not one.")
+    _require_hub_identity(name, revision)
+    return name, revision, None
+
+
+def _live_manifest_fields(base_model) -> dict:
+    design = get_inkling2_loop_design(base_model)
+    run = getattr(base_model, _RUN_ATTR, None)
+    if run is None:
+        raise ValueError("Inkling 2 loop adapter requires stamp_loop_routing_run after loading the base.")
+    name, revision, fixture = _base_identity(base_model)
+    return {
+        **asdict(design),
+        "message_readout_layers": list(design.message_readout_layers),
+        "cache_offsets": list(design.cache_offsets),
+        "readout_rank": design.readout_rank,
+        "base_model": name,
+        "base_revision": revision,
+        "fixture_identity": fixture,
+        "use_grouped_gemm": run[0],
+        "attn_implementation": text_config(base_model.config)._attn_implementation,
+        "dtype": run[1],
+    }
+
+
+def _validate_manifest_fields(manifest: dict, where: Path) -> None:
+    if (
+        not isinstance(manifest, dict)
+        or manifest.keys() != _MANIFEST_FIELDS
+        or type(manifest["schema"]) is not int
+        or manifest["schema"] != _SCHEMA
+        or manifest["halo_implementation"] != _IMPLEMENTATION
+    ):
+        raise ValueError(f"{where} does not describe a supported Inkling 2 loop adapter schema/implementation.")
+    for fields, kind in ((_STRING_FIELDS, str), (_INT_FIELDS, int), (_BOOL_FIELDS, bool), (_DIGEST_FIELDS, str)):
+        for field in fields:
+            value = manifest[field]
+            if type(value) is not kind or (kind is str and not value.strip()):
+                raise ValueError(f"Invalid {field} in {where}: {value!r}.")
+    for field in _DIGEST_FIELDS:
+        if not _SHA256.fullmatch(manifest[field]):
+            raise ValueError(f"Invalid {field} in {where}: expected a lowercase SHA-256.")
+    if manifest["model_type"] not in INKLING2_LOOP.model_types or manifest["dtype"] not in _RUN_DTYPES:
+        raise ValueError(f"Unsupported model_type or run dtype in {where}.")
+
+    revision, fixture = manifest["base_revision"], manifest["fixture_identity"]
+    if fixture is None:
+        _require_hub_identity(manifest["base_model"], revision)
+    elif revision is not None or not isinstance(fixture, str) or not fixture.strip():
+        raise ValueError(f"{where} must record either a Hub commit or a nonempty local fixture identity.")
+
+    mode, tied, untied = (manifest[key] for key in ("router_mode", "tied_pass_control", "untied_loop_attn_lora"))
+    if mode not in get_args(LoopRouterMode) or (mode == "off" and (tied or not untied)):
+        raise ValueError(f"Invalid installed router/attention design in {where}.")
+    start, end, passes, hidden, experts = (manifest[key] for key in _INT_FIELDS)
+    offsets = manifest["cache_offsets"]
+    eps = manifest["rms_norm_eps"]
+    if (
+        not (0 <= start < end and passes == 3 and hidden > 0 and experts > 0)
+        or not isinstance(offsets, list)
+        or any(type(offset) is not int for offset in offsets)
+        or len(offsets) != passes
+        or offsets[0] != 0
+        or offsets[1] < end - start
+        or offsets[2] - offsets[1] != end - start
+        or type(eps) not in (float, int)
+        or not 0 < eps < math.inf
+    ):
+        raise ValueError(f"Invalid loop geometry in {where}.")
+    layers, rank = manifest["message_readout_layers"], manifest["readout_rank"]
+    if (
+        not isinstance(layers, list)
+        or any(type(layer) is not int or not start <= layer < end for layer in layers)
+        or layers != sorted(set(layers))
+        or (mode == "message_readout" and (not layers or type(rank) is not int or rank != READOUT_RANK))
+        or (mode != "message_readout" and (layers or rank is not None))
+    ):
+        raise ValueError(f"Invalid physical message readout layers or rank in {where}.")
+
+
+def _adapter_digest(path: str | Path) -> str:
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _safetensors_path(adapter_dir: str) -> str:
+    path = find_adapter_weight_file(adapter_dir)
+    if path is None or os.path.basename(path) != ADAPTER_SAFETENSORS_FILE:
+        raise ValueError(f"Inkling 2 loop adapter at {adapter_dir} requires {ADAPTER_SAFETENSORS_FILE}.")
+    return path
+
+
+def _verify_manifest_config(manifest: dict, config: Mapping, keys: Iterable[str], where: Path) -> None:
+    """Check the PEFT identity and that the design's two feature markers agree with the artifact."""
+    if (
+        config.get("peft_type") != "LORA"
+        or config.get("base_model_name_or_path") != manifest["base_model"]
+        or config.get("revision") != (manifest["base_revision"] or manifest["fixture_identity"])
+    ):
+        raise ValueError(f"{where} disagrees with the PEFT config's type, base_model_name_or_path or revision.")
+    keys = tuple(keys)
+    markers = (manifest["router_mode"] != "off", manifest["untied_loop_attn_lora"])
+    if _loop_markers(config, ()) != markers or _loop_markers({}, keys) != markers:
+        raise ValueError(f"{where} disagrees with the saved loop control/pass-indexed attention keys or PEFT config.")
+    depth = manifest["core_start"] + manifest["cache_offsets"][1]
+    gates = {
+        (int(match[1]), match[2])
+        for key in keys
+        if (match := re.search(r"\.layers\.(\d+)\.mlp\.gate\.(weight|e_score_correction_bias)$", key))
+    }
+    if (
+        "mlp.gate" not in (config.get("modules_to_save") or ())
+        or len(gates) != 2 * depth
+        or any(index >= depth for index, _ in gates)
+    ):
+        raise ValueError(f"{where} requires the saved mlp.gate weight and correction bias at every decoder layer.")
+
+
+def write_loop_routing_manifest(adapter_dir: str, base_model) -> None:
+    """Publish the live installed design and hashes of the closed PEFT files."""
+    where = Path(adapter_dir) / LOOP_ROUTING_MANIFEST_FILE
+    manifest = {
+        "schema": _SCHEMA,
+        "halo_implementation": _IMPLEMENTATION,
+        **_live_manifest_fields(base_model),
+        "adapter_config_sha256": _adapter_digest(where.with_name(ADAPTER_CONFIG_FILE)),
+        "adapter_weights_sha256": _adapter_digest(_safetensors_path(adapter_dir)),
+    }
+    _validate_manifest_fields(manifest, where)
+    _verify_manifest_config(manifest, read_adapter_config(adapter_dir), read_adapter_keys(adapter_dir), where)
+    with staged_file(where.parent, where.name) as staged, staged.open("w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2, sort_keys=True, allow_nan=False)
+        handle.write("\n")
+
+
+def read_loop_routing_manifest(
+    adapter_dir: str, *, adapter_keys: Iterable[str] | None = None, weight_path: str | None = None
+) -> dict | None:
+    """Read a supported manifest and verify both PEFT files; None only for an adapter without loop markers."""
+    where = Path(adapter_dir) / LOOP_ROUTING_MANIFEST_FILE
+    config = read_adapter_config(adapter_dir, missing_ok=True) or {}
+    if adapter_keys is None:
+        adapter_keys = read_adapter_keys(adapter_dir)
+    if not has_loop_routing_manifest(adapter_dir):
+        if any(_loop_markers(config, adapter_keys)):
+            raise ValueError(f"{where} is missing for an Inkling 2 loop adapter. Use the complete adapter directory.")
+        return None
+    with where.open(encoding="utf-8") as handle:
+        manifest = json.load(handle)
+    _validate_manifest_fields(manifest, where)
+    path = _safetensors_path(adapter_dir)
+    if weight_path is not None and path != weight_path:
+        raise ValueError(f"{where} describes a different file than the adapter payload read from {weight_path}.")
+    for field, filename in zip(_DIGEST_FIELDS, (where.with_name(ADAPTER_CONFIG_FILE), path), strict=True):
+        if manifest[field] != _adapter_digest(filename):
+            raise ValueError(f"{where} has a SHA-256 mismatch for {filename}. Use the complete adapter directory.")
+    _verify_manifest_config(manifest, config, adapter_keys, where)
+    return manifest
+
+
+def verify_loop_adapter_base(adapter_dir: str, base_model, manifest: dict | None, *, require_base: bool) -> None:
+    """Verify the live loop design and base, and the PEFT base of a strict initializer without a manifest."""
+    design = get_inkling2_loop_design(base_model)
+    if (manifest is None) != (design is None):
+        raise ValueError(
+            f"Loop routing design mismatch at {adapter_dir}: the checkpoint and live base must both have the "
+            f"same installed design, including its {LOOP_ROUTING_MANIFEST_FILE}, or both have it off."
+        )
+    if manifest is not None:
+        differing = [
+            f"{field}: saved {manifest[field]!r}, live {value!r}"
+            for field, value in _live_manifest_fields(base_model).items()
+            if not (field == "base_model" and manifest["fixture_identity"] is not None) and manifest[field] != value
+        ]
+        if differing:
+            raise ValueError(f"Loop routing design mismatch at {adapter_dir} ({'; '.join(differing)}).")
+    elif require_base:
+        config = read_adapter_config(adapter_dir)
+        name, revision, fixture = _base_identity(base_model)
+        saved_name = config.get("base_model_name_or_path")
+        if config.get("peft_type") != "LORA" or saved_name != name or config.get("revision") != (revision or fixture):
+            raise ValueError(
+                f"Adapter base mismatch at {adapter_dir}: saved {saved_name!r} at {config.get('revision')!r}, "
+                f"live base {name!r} at {(revision or fixture)!r}. Use the same pinned base and revision."
+            )

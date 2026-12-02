@@ -509,9 +509,20 @@ class AdamWBF16(DeviceStepSkipMixin, torch.optim.Optimizer):
         return loss
 
 
-def adamw_bf16_optimizer_from_args(model: torch.nn.Module, args: Any, decay_parameters: Sequence[str]):
-    # Two groups even when one is empty, as the count defines the index space of a saved state dict.
-    grouped = decay_groups(model.named_parameters(), decay_parameters, args.weight_decay, keep_empty=True)
+def adamw_bf16_optimizer_from_args(
+    model: torch.nn.Module,
+    args: Any,
+    decay_parameters: Sequence[str],
+    *,
+    loop_router_control_lr: float | None = None,
+):
+    grouped = decay_groups(
+        model.named_parameters(),
+        decay_parameters,
+        args.weight_decay,
+        keep_empty=True,
+        loop_router_control_lr=loop_router_control_lr,
+    )
     optimizer = AdamWBF16(
         grouped,
         lr=args.learning_rate,

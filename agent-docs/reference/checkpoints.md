@@ -494,6 +494,21 @@ and beside an expert-only one. The export tools re-apply it through `apply_train
 merge by writing the sinks at their dtype minimum, because a merge rebuilds the base from the hub, whose sinks
 are always live. It is a separate sidecar, so stock PEFT keeps loading the adapter unchanged.
 
+### Inkling-2-Mini loop adapter checkpoints
+
+An installed [loop adapter design](../models/inkling2.md#inkling-2-mini-loop-adapters) adds
+`router_design.json` alongside the ordinary PEFT files in both step checkpoints and final exports.
+The sidecar records the base revision, resolved design, backend and run precision, and binds the
+adapter config and weights by SHA-256. Halo checks the sidecar, PEFT scaling and tensor keys, shapes
+and dtypes before copying any weights. A missing sidecar is refused if the adapter or live model
+uses the loop design.
+
+For generation, use `load_loop_adapter` from `competition/broadsheet/loop_adapter.py` with the local
+unmerged directory and the saved backend and precision settings. It rebuilds the pinned base and loop
+design before wrapping with PEFT. Call `model.generate(..., use_cache=True)` on the returned model.
+An unprepared Transformers model cannot reconstruct this design from the adapter weights. Loop
+adapters have no merged or vLLM export.
+
 ### Merge-on-save checkpoints
 
 A `merge_expert_lora_on_save` checkpoint serves from its merged weights but cannot resume from them: the
@@ -587,6 +602,20 @@ then reads `global_step` / `epoch` from `trainer_state.json`, skips the consumed
 optimizer and LR scheduler. WandB does **not** continue the same run on its own ([Multi-node](#multi-node)).
 
 A run with an MTP head replays through the same paths, its head read from the checkpoint ([MTP heads](../optimization/mtp-heads.md#checkpoints)).
+
+### Starting offline GRPO from adapter weights
+
+Set `initial_adapter_dir` to a local unmerged PEFT adapter directory to start a fresh offline GRPO
+round, for example from an SFT checkpoint. Use a fresh `output_dir` that does not contain or sit
+inside the source. Keep `model_name_or_path` and its revision at the adapter's base. The live PEFT
+layout must match the source, including any [loop adapter design](#inkling-2-mini-loop-adapter-checkpoints).
+Supply an [offline GRPO dataset](../training-methods/grpo/offline.md#dataset) with completions and rewards.
+
+The initializer loads policy adapter weights at step zero with a fresh optimizer, scheduler and
+RNG. With positive `kl_beta`, the reference still scores the base with adapters disabled. Any
+requested `resume_from_checkpoint` is incompatible with the initializer, even if auto-detection
+would find no checkpoint. To continue the same interrupted round, omit `initial_adapter_dir` and
+use `resume_from_checkpoint` with that round's configuration, topology and optimizer group rates.
 
 ### Resume by parallelism mode
 

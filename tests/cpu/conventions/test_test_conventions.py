@@ -268,9 +268,11 @@ def test_no_test_file_reports_its_result_as_a_printed_summary():
 
 
 def test_no_cpu_test_redeclares_the_path_applied_marker():
+    cpu_root = REPO_ROOT / "tests" / "cpu"
     offenders = [
         f"{path.relative_to(REPO_ROOT)}:{line}"
         for path in _test_files()
+        if path.is_relative_to(cpu_root)
         for line in _redeclared_cpu_marker_lines(_tree(path))
     ]
     assert not offenders, (

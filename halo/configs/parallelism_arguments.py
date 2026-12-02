@@ -88,6 +88,13 @@ class ParallelismArguments(ValidatedConfig):
             "parameters as loaded, BF16 under bf16. See agent-docs/optimization/bf16-optimizer.md#usage."
         },
     )
+    loop_router_control_lr: float | None = field(
+        default=ParallelismConfig.loop_router_control_lr,
+        metadata={
+            "help": "Separate learning rate for Inkling-2-Mini's trainable loop router controls on a single "
+            "process. Unset uses learning_rate for every parameter."
+        },
+    )
     use_grouped_gemm: bool = field(
         default=ParallelismConfig.use_grouped_gemm,
         metadata={

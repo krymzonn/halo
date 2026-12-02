@@ -9,6 +9,8 @@ import torch.nn.functional as F
 
 from halo.distributed.expert_parallel.moe_layer.frozen_banks import EPFrozenBankMixin
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
+from halo.models.families.inkling2_loop_routing import condition_loop_logits
+from halo.models.introspection.module_tree import backbone_with_layers, decoder_layers
 from halo.models.moe.family_specs import INKLING2, INKLING2_LOOP
 
 
@@ -44,3 +46,23 @@ class EPInkling2LoopMoELayer(EPInkling2MoELayer):
 
     HF_MODULE_NAMES = ("Inkling2LoopSparseMoeBlock",)
     FAMILY = INKLING2_LOOP
+
+    def _router_logits(self, flat: torch.Tensor) -> torch.Tensor:
+        return condition_loop_logits(self.gate, super()._router_logits(flat))
+
+
+def verify_inkling2_loop_expert_backend(model: nn.Module, *, use_grouped_gemm: bool) -> None:
+    """Verify the loaded Mini decoder uses the requested native or grouped EP1 backend."""
+    layers = decoder_layers(backbone_with_layers(model))
+    modes = {
+        ("grouped" if layer.mlp._use_grouped_mm else "ungrouped EP")
+        if isinstance(layer.mlp, EPInkling2LoopMoELayer)
+        else "native"
+        for layer in layers
+    }
+    expected = "grouped" if use_grouped_gemm else "native"
+    if modes != {expected}:
+        raise ValueError(
+            f"Inkling-2-Mini loaded expert backends {sorted(modes)}, but use_grouped_gemm={use_grouped_gemm} "
+            f"requires {expected} experts."
+        )

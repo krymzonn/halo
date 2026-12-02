@@ -21,12 +21,16 @@ from transformers import (
 from transformers.utils import is_flash_attn_2_available
 
 from halo.checkpoint.format import PROCESSOR_FILES
+from halo.checkpoint.loop_routing import is_loop_control_key, stamp_loop_routing_run
+from halo.configs.grpo_offline import OfflineGRPOScriptArguments
 from halo.configs.script_arguments import ModelArguments
+from halo.configs.sft import SFTScriptArguments
 from halo.data.collators.collator_rules import (
     evaluation_batch_size,
     reject_fa4_varlen_training,
     rows_reach_varlen_kernel,
 )
+from halo.distributed.expert_parallel.families.inkling2 import verify_inkling2_loop_expert_backend
 from halo.distributed.tensor_parallel.hf_plan import is_input_embedding_tp_sharded
 from halo.entrypoints.script import ScriptContext
 from halo.model_loading.dtype import resolve_quantization_config, resolve_training_dtype
@@ -34,7 +38,7 @@ from halo.model_loading.liger.dispatch import finalize_liger_after_direct_load
 from halo.model_loading.parallel.frozen_models import load_reference_model_for_preference
 from halo.model_loading.parallel.loader import load_distributed_model, resolve_policy_attn_implementation
 from halo.model_loading.parallel.model_source import fetch_checkpoint_config, probe_checkpoint
-from halo.model_loading.parallel.peft_setup import configure_adapter_training
+from halo.model_loading.parallel.peft_setup import configure_adapter_training, wraps_in_peft_model
 from halo.model_loading.tokenizer_setup import (
     adopt_tokenizer_chat_template,
     configure_run_tokenizer,
@@ -54,8 +58,10 @@ from halo.models.attention.selection import (
     preferred_flash_impl,
     uses_fa4_dedicated_head_dim,
 )
+from halo.models.families.inkling2_loop_routing import apply_inkling2_loop_routing, resolve_inkling2_loop_design
 from halo.models.introspection.context_window import is_bounded_length, resolve_length_to_context
 from halo.models.introspection.modality import is_vlm_model
+from halo.models.moe.family_specs import INKLING2_LOOP, find_moe_family_spec_for_config
 from halo.models.mtp.spec import MtpHeadRequest
 from halo.models.upstream.seq_cls_heads import multimodal_sequence_classification_model_types
 from halo.runtime.consensus import rank_consensus
@@ -301,6 +307,80 @@ def reject_multimodal_model_without_seq_cls_head(model_config: ModelArguments) -
     )
 
 
+def _reject_unsupported_inkling2_loop_run(
+    context: ScriptContext,
+    training_config,
+    model_config: ModelArguments,
+    args,
+    *,
+    model_config_overrides: dict,
+    init_from_scratch: bool,
+    mtp_head: MtpHeadRequest | None,
+) -> None:
+    """Reject run options that cannot preserve an unmerged Mini loop adapter before loading weights."""
+    pc = context.parallelism_config
+    router_enabled = model_config.inkling2_loop_router != "off"
+    modules_to_save = model_config.lora_modules_to_save or ()
+    if isinstance(modules_to_save, str):
+        modules_to_save = (modules_to_save,)
+    if not router_enabled:
+        if any(is_loop_control_key(name) for name in modules_to_save):
+            raise ValueError("Remove loop_router_control from lora_modules_to_save when inkling2_loop_router is off.")
+        if getattr(pc, "loop_router_control_lr", None) is not None:
+            raise ValueError("loop_router_control_lr requires inkling2_loop_router: pass_bias or message_readout.")
+        if not model_config.untied_loop_attn_lora:
+            return
+
+    if not isinstance(args, (SFTScriptArguments, OfflineGRPOScriptArguments)):
+        raise ValueError("Inkling-2-Mini loop adapters are supported only by SFT and offline GRPO.")
+    if model_config_overrides:
+        raise ValueError(
+            "Inkling-2-Mini loop adapters reload the base checkpoint without model config overrides. "
+            f"Remove {', '.join(sorted(model_config_overrides))} from model_init_kwargs or model_config_overrides."
+        )
+    if any(size != 1 for size in (pc.world_size, pc.ep_size, pc.cp_size, pc.tp_size, pc.expert_tp_size, pc.pp_size)):
+        raise ValueError("Inkling-2-Mini loop adapters require a single process with EP, CP, TP, ETP and PP all 1.")
+    if "mlp.gate" not in modules_to_save or (router_enabled and "loop_router_control" not in modules_to_save):
+        required = "[mlp.gate, loop_router_control]" if router_enabled else "[mlp.gate]"
+        raise ValueError(f"Inkling-2-Mini loop adapters require lora_modules_to_save to include {required}.")
+    incompatible = [
+        name
+        for name, enabled in (
+            ("expert LoRA", pc.expert_lora is not None),
+            ("load_in_4bit or load_in_8bit", model_config.load_in_4bit or model_config.load_in_8bit),
+            ("frozen_quantized_experts", pc.frozen_quantized_experts),
+            ("low-precision expert compute", pc.lowp.enabled),
+            ("separate fp32 base masters", pc.fp32_non_ep_params or pc.ep_fp32_router or pc.ep_fp32_experts),
+            ("merge_expert_lora_on_save", pc.merge_expert_lora_on_save),
+            ("torch_compile", training_config.torch_compile),
+            ("full-eval dtype conversion", training_config.bf16_full_eval or training_config.fp16_full_eval),
+            ("init_from_scratch", init_from_scratch),
+            ("MTP", mtp_head is not None),
+            ("routing_replay", getattr(training_config, "routing_replay", "none") != "none"),
+            ("rollout_adapter_sync", getattr(training_config, "rollout_adapter_sync", False)),
+        )
+        if enabled
+    ]
+    if incompatible:
+        raise ValueError(f"Inkling-2-Mini loop adapters cannot combine with {', '.join(incompatible)}. Disable them.")
+    if not wraps_in_peft_model(model_config):
+        raise ValueError("Inkling-2-Mini loop adapters require PEFT LoRA targets on the text attention.")
+    # TRL fixes the generated LoRA config's bias mode to "none".
+    if model_config.untied_loop_attn_lora and (
+        model_config.lora_dropout != 0
+        or model_config.lora_target_parameters
+        or model_config.use_dora
+        or model_config.use_rslora
+    ):
+        raise ValueError(
+            "untied_loop_attn_lora requires ordinary LoRA: set lora_dropout: 0.0 and leave "
+            "lora_target_parameters, use_dora and use_rslora unset."
+        )
+    checkpoint_config = fetch_checkpoint_config(model_config, tag="inkling2_loop_adapter_probe")
+    if find_moe_family_spec_for_config(checkpoint_config) is not INKLING2_LOOP:
+        raise ValueError("Inkling-2-Mini loop adapters require a checkpoint of the Inkling-2-Mini family.")
+
+
 def load_model_and_tokenizer(
     context: ScriptContext,
     training_config,
@@ -322,6 +402,15 @@ def load_model_and_tokenizer(
     resume reads weights from the checkpoint at its own precision and keeps the run's base as ``_name_or_path``, the
     ``base_model`` TRL's model card names; where the weights were read stays on ``LOADED_WEIGHTS_FROM_ATTR``."""
     overrides = {**(getattr(training_config, "model_init_kwargs", None) or {}), **(model_config_overrides or {})}
+    _reject_unsupported_inkling2_loop_run(
+        context,
+        training_config,
+        model_config,
+        args,
+        model_config_overrides=overrides,
+        init_from_scratch=init_from_scratch,
+        mtp_head=mtp_head,
+    )
     # Non-TRL configs (TeacherDistillationConfig, the plain HF classification/embedding ones) carry none.
     if hasattr(training_config, "model_init_kwargs"):
         training_config.model_init_kwargs = None
@@ -338,10 +427,11 @@ def load_model_and_tokenizer(
     # would train on fresh random weights. A Path-A resume draws, and the trainer restores the checkpoint over it.
     # Either way the run stays a from-scratch run for its GptOss sinks.
     draw_from_scratch = init_from_scratch and not context.policy_from_checkpoint
+    dtype = resolve_training_dtype(training_config)
     model, tokenizer = load_distributed_model(
         model_name_or_path=context.model_source,
         parallelism_config=context.parallelism_config,
-        dtype=resolve_training_dtype(training_config),
+        dtype=dtype,
         trust_remote_code=model_config.trust_remote_code,
         attn_implementation=attn_default or model_config.attn_implementation,
         model_config_overrides=overrides,
@@ -361,6 +451,18 @@ def load_model_and_tokenizer(
         mtp_head=mtp_head,
     )
     finalize_liger_after_direct_load(training_config, use_liger_kernel, model)
+    if model_config.inkling2_loop_router != "off" or model_config.untied_loop_attn_lora:
+        design = resolve_inkling2_loop_design(
+            model,
+            router_mode=model_config.inkling2_loop_router,
+            tied_pass_control=model_config.tied_pass_control,
+            message_readout_layers=model_config.message_readout_layers,
+            untied_loop_attn_lora=model_config.untied_loop_attn_lora,
+        )
+        grouped_gemm = context.parallelism_config.use_grouped_gemm
+        verify_inkling2_loop_expert_backend(model, use_grouped_gemm=grouped_gemm)
+        apply_inkling2_loop_routing(model, design)
+        stamp_loop_routing_run(model, use_grouped_gemm=grouped_gemm, dtype=dtype)
     if context.policy_from_checkpoint:
         model.config._name_or_path = model_config.model_name_or_path
     return model, tokenizer

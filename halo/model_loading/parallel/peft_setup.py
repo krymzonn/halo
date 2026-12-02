@@ -8,7 +8,8 @@ import warnings
 from typing import TYPE_CHECKING
 
 import torch
-from peft import PeftModel, get_peft_model, prepare_model_for_kbit_training
+from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
+from peft.tuners.lora.layer import Linear as PeftLoraLinear
 from peft.tuners.tuners_utils import BaseTunerLayer, set_requires_grad
 from peft.utils.constants import INCLUDE_LINEAR_LAYERS_SHORTHAND
 from peft.utils.transformers_weight_conversion import convert_peft_config_for_transformers
@@ -25,9 +26,17 @@ from halo.model_loading.dtype import is_kbit_quantized
 from halo.model_loading.parallel.freeze_patterns import freeze_parameters_by_patterns, unfreeze_modules_by_patterns
 from halo.model_loading.parallel.model_source import fetch_checkpoint_config
 from halo.models.attention.gpt_oss_sinks import SinksPolicy, stamped_sinks_policy
+from halo.models.families.inkling2_loop_routing import (
+    Inkling2LoopDesign,
+    LoopPassLinear,
+    get_inkling2_loop_design,
+    verify_loop_attention_aliases,
+)
+from halo.models.introspection.module_tree import backbone_with_layers, decoder_layers, module_path
 from halo.models.introspection.param_roles import EMBEDDING_HEAD_MARKERS, is_normalization_module
 from halo.models.moe.config_fields import has_routed_experts
 from halo.models.moe.expert_lora_spec import ExpertLoraSpec, expert_target_projections
+from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS, INKLING2_LOOP, find_moe_family_spec_for_config
 from halo.models.peft_adapters import adapted_tied_embeddings
 from halo.models.peft_targets import lora_target_paths, reject_lora_targets_hidden_by_cp
 from halo.runtime.consensus import reject_across_ranks, reject_divergent_settings
@@ -288,6 +297,36 @@ def resolve_lora_target_modules(model: torch.nn.Module, peft_config, matched: se
     )
 
 
+def _loop_attention_paths(model: torch.nn.Module, design: Inkling2LoopDesign) -> dict[str, tuple[str, ...]]:
+    """Map each logical text attention target to its physical LoRA leaves."""
+    layers = decoder_layers(backbone_with_layers(model))
+    layer_root = module_path(model, layers)
+    paths = {}
+    for index in range(len(layers)):
+        for projection in INKLING2_ATTENTION_LINEARS:
+            path = f"{layer_root}.{index}.self_attn.{projection}"
+            if design.core_start <= index < design.core_end:
+                if not isinstance(model.get_submodule(path), LoopPassLinear):
+                    raise RuntimeError(f"Untied Inkling-2-Mini attention projection {path} must be a LoopPassLinear.")
+                paths[path] = tuple(f"{path}.by_pass.{p}" for p in range(design.num_passes))
+            else:
+                paths[path] = (path,)
+    return paths
+
+
+def _resolve_loop_attention_targets(model: torch.nn.Module, design: Inkling2LoopDesign, matched: set[str]) -> set[str]:
+    paths = _loop_attention_paths(model, design)
+    if matched != paths.keys():
+        missing = sorted(paths.keys() - matched)
+        extra = sorted(matched - paths.keys())
+        raise ValueError(
+            "untied_loop_attn_lora requires lora_target_modules to match exactly the five logical attention "
+            f"linears ({', '.join(INKLING2_ATTENTION_LINEARS)}) of every text decoder layer. "
+            f"Missing: {missing[:KEY_PREVIEW_COUNT]}; unexpected: {extra[:KEY_PREVIEW_COUNT]}."
+        )
+    return {leaf for leaves in paths.values() for leaf in leaves}
+
+
 def build_peft_config(model: torch.nn.Module, model_config: ModelArguments) -> object | None:
     """COLLECTIVE: the run's ``LoraConfig``, with the name matches PEFT cannot adapt excluded and a target PEFT would
     rewrite resolved to the module paths it matches. Raises on a target the CP attention wrapper's level hides."""
@@ -299,9 +338,21 @@ def build_peft_config(model: torch.nn.Module, model_config: ModelArguments) -> o
     ]:
         model_config.lora_target_modules = INCLUDE_LINEAR_LAYERS_SHORTHAND
     peft_config = get_peft_config(model_config)
-    if peft_config is not None and getattr(peft_config, "target_modules", None):
+    if peft_config is None:
+        return None
+    design = (
+        get_inkling2_loop_design(model)
+        if find_moe_family_spec_for_config(getattr(model, "config", None)) is INKLING2_LOOP
+        else None
+    )
+    untied_design = design if design is not None and design.untied_loop_attn_lora else None
+    targets = getattr(peft_config, "target_modules", None)
+    if targets or untied_design is not None:
         reject_lora_targets_hidden_by_cp(model, peft_config)
-        matched = lora_target_paths(model, peft_config)
+        matched = lora_target_paths(model, peft_config) if targets else set()
+        if untied_design is not None:
+            matched = _resolve_loop_attention_targets(model, untied_design, matched)
+            peft_config.target_modules = matched
         _exclude_unadaptable_lora_targets(model, peft_config, matched)
         peft_config.target_modules = resolve_lora_target_modules(model, peft_config, matched)
     return peft_config
@@ -422,12 +473,61 @@ def apply_cp_adapter_trainability(peft_model: PeftModel) -> None:
     set_requires_grad(peft_model, sorted(_training_adapters(peft_model).intersection(peft_model.active_adapters)))
 
 
+def verify_inkling2_loop_peft_wrap(peft_model: PeftModel) -> None:
+    """Raise if an untied Mini's PEFT wrap did not install independent LoRA over every expected frozen leaf."""
+    if find_moe_family_spec_for_config(peft_model.config) is not INKLING2_LOOP:
+        return
+    model = peft_model.get_base_model()
+    design = get_inkling2_loop_design(model)
+    if design is None or not design.untied_loop_attn_lora:
+        return
+    verify_loop_attention_aliases(model)
+    expected = {leaf for leaves in _loop_attention_paths(model, design).values() for leaf in leaves}
+    adapted = {name: module for name, module in model.named_modules() if isinstance(module, BaseTunerLayer)}
+    if adapted.keys() != expected:
+        missing = sorted(expected - adapted.keys())
+        extra = sorted(adapted.keys() - expected)
+        raise RuntimeError(
+            f"PEFT wrapped the wrong Inkling-2-Mini LoRA targets: "
+            f"missing {missing[:KEY_PREVIEW_COUNT]}, unexpected {extra[:KEY_PREVIEW_COUNT]}."
+        )
+    active = peft_model.active_adapters
+    if len(active) != 1:
+        raise RuntimeError("Untied Inkling-2-Mini attention requires exactly one active PEFT adapter.")
+    adapter = active[0]
+    config = peft_model.peft_config[adapter]
+    if (
+        not isinstance(config, LoraConfig)
+        or config.lora_dropout != 0
+        or config.bias != "none"
+        or config.target_parameters
+        or config.use_dora
+        or config.use_rslora
+        or config.lora_bias
+    ):
+        raise ValueError("Untied Inkling-2-Mini attention requires ordinary LoRA with zero dropout and no bias.")
+    factor_ids = set()
+    for name, leaf in adapted.items():
+        if (
+            not isinstance(leaf, PeftLoraLinear)
+            or leaf.get_base_layer().weight.requires_grad
+            or adapter not in leaf.lora_A
+            or adapter not in leaf.lora_B
+        ):
+            raise RuntimeError(f"{name} must be a PEFT LoRA linear with a frozen base and an active A/B pair.")
+        factors = {id(leaf.lora_A[adapter].weight), id(leaf.lora_B[adapter].weight)}
+        if len(factors) != 2 or factor_ids & factors:
+            raise RuntimeError(f"{name} shares a LoRA factor with another factor; every pass needs its own A/B pair.")
+        factor_ids.update(factors)
+
+
 def verify_adapters_trainable(peft_model: PeftModel) -> None:
     """Raise when a tuner layer holds no trainable parameter for an adapter meant to train (an active adapter whose
     config is not ``inference_mode``). Rank-local, not a collective: every rank builds the same wrap.
 
     PEFT keeps trainable only the parameters whose ``named_parameters()`` name lies under a tuner layer's
     ``named_modules()`` name, so a wrapper that yields other names than its modules leaves every adapter frozen."""
+    verify_inkling2_loop_peft_wrap(peft_model)
     trains = _training_adapters(peft_model)
     frozen = []
     for name, module in peft_model.named_modules():
@@ -483,6 +583,11 @@ def build_peft_model(model, peft_config, args, *, merge_existing: bool = True):
     if isinstance(model, PeftModel):
         if not merge_existing:
             return model, False
+        if (
+            find_moe_family_spec_for_config(model.config) is INKLING2_LOOP
+            and get_inkling2_loop_design(model) is not None
+        ):
+            raise ValueError("Inkling-2-Mini loop adapters must stay unmerged. Keep the existing adapter.")
         _reject_merging_adapted_tied_embeddings(model)
         model = model.merge_and_unload()
 

@@ -14,6 +14,7 @@ import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
+from halo.models.families.inkling2_loop_routing import condition_loop_logits, loop_frame, resolve_loop_pass
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
 from halo.models.segment_markers import positions_restart
@@ -38,6 +39,7 @@ def _router_forward(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, to
     that weight at the run dtype (FSDP2 takes one dtype per shard group), so it is upcast at use."""
     flat = hidden_states.float().reshape(-1, self.hidden_dim)
     logits = F.linear(flat, self.weight.float())
+    logits = condition_loop_logits(self, logits)
     scores = self.score_fn(logits)
     indices = torch.topk(scores + self.e_score_correction_bias, self.top_k, dim=-1, sorted=False).indices
     weights = scores.gather(1, indices)
@@ -148,7 +150,20 @@ def _decoder_layer_forward(upstream):
         for convolution in convolutions:
             convolution.document_positions = positions
         try:
-            return upstream(self, *args, **kwargs)
+            owner = getattr(self, "_inkling_loop_owner", None)
+            if owner is None:
+                return upstream(self, *args, **kwargs)
+            hidden = args[0] if args else kwargs["hidden_states"]
+            messages = args[2] if len(args) > 2 else kwargs.get("messages")
+            offset = args[7] if len(args) > 7 else kwargs.get("cache_offset", 0)
+            p = resolve_loop_pass(self._inkling_loop_offsets, offset, messages)
+            mlp_message = None
+            if messages is not None:
+                if messages.shape != (*hidden.shape[:-1], 4, hidden.shape[-1]) or messages.device != hidden.device:
+                    raise ValueError("Inkling loop message shape/device does not match this decoder call")
+                mlp_message = messages.select(-2, 3)
+            with loop_frame(owner, p, mlp_message, getattr(self, "loop_router_control", None)):
+                return upstream(self, *args, **kwargs)
         finally:
             for convolution in convolutions:
                 convolution.document_positions = None
@@ -275,6 +290,19 @@ def _dynamic_short_convolution_forward(upstream):
 
 
 _CONVOLUTION_PARAMETERS = ("self", "hidden_states", "dynamic_input", "cache", "conv_mask", "cache_offset", "kwargs")
+_LOOP_DECODER_PARAMETERS = (
+    "self",
+    "hidden_states",
+    "block_states",
+    "messages",
+    "attention_mask",
+    "relative_distance",
+    "conv_mask",
+    "cache",
+    "cache_offset",
+    "kwargs",
+)
+_LOOP_DECODERS = ("SlidingLoopDecoderLayer", "FullLoopDecoderLayer")
 
 
 def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> None:
@@ -310,6 +338,9 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
         ("self", "block_states", "partial_block_states"),
         "_block_attention_residual_forward",
     )
+    for name in decoder_layers:
+        if name in _LOOP_DECODERS:
+            verify_upstream_parameters(cls(name).forward, _LOOP_DECODER_PARAMETERS, "_decoder_layer_forward")
     patch_layer_forward(router, _router_forward)
     modeling.get_relative_distance = _relative_distance_forward(upstream["relative_distance"])
     patch_layer_forward(cls("BlockAttentionResidual"), _block_attention_residual_forward)
@@ -340,12 +371,12 @@ def apply_inkling2_patches() -> None:
     _patch_module(
         inkling2_loop_modeling,
         "Inkling2Loop",
-        ("SlidingDecoderLayer", "FullDecoderLayer", "SlidingLoopDecoderLayer", "FullLoopDecoderLayer"),
+        ("SlidingDecoderLayer", "FullDecoderLayer", *_LOOP_DECODERS),
     )
     if message_residual.forward is not _message_attention_residual_forward:
         patch_layer_forward(message_residual, _message_attention_residual_forward)
         patch_layer_forward(message_gate, _message_gate_forward)
     # A later pass hands each looped layer its messages as an fp32 positional input, which one process keeps fp32. The
     # FSDP2 wrap's forward-input cast would round them to the run dtype at every looped layer, so it is left off.
-    for name in ("SlidingLoopDecoderLayer", "FullLoopDecoderLayer"):
+    for name in _LOOP_DECODERS:
         setattr(getattr(inkling2_loop_modeling, f"Inkling2Loop{name}"), FP32_INTERLAYER_RESIDUAL_ATTR, True)

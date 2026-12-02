@@ -34,6 +34,7 @@ from halo.checkpoint.format import (
     MERGED_ADAPTER_CONFIG_DIR,
     PROCESSOR_FILES,
 )
+from halo.checkpoint.loop_routing import reject_loop_routing_merge
 from halo.checkpoint.reading import reject_partial_checkpoint
 from halo.checkpoint.sidecars import apply_training_sidecars, copy_training_sidecars
 from halo.checkpoint.tools.adapter_stream_merge import merge_adapter_streaming
@@ -322,6 +323,7 @@ def adapter_input_gates(adapter_dir: str, output_dir: str) -> PeftConfig:
     ``merge_and_unload`` would drop, each of which raises nothing otherwise. Returns the adapter's config."""
     reject_partial_checkpoint(adapter_dir)
     reject_in_place_conversion(adapter_dir, output_dir)
+    reject_loop_routing_merge(adapter_dir)
     reject_expert_lora_adapter(adapter_dir)
 
     peft_config = PeftConfig.from_pretrained(adapter_dir)
@@ -482,6 +484,7 @@ def merge_peft_adapter(
     adapter holding native expert LoRA, folds shard by shard with no model loaded (:func:`merge_adapter_streaming`),
     which keeps the base's stored dtypes and so ignores ``dtype`` and refuses ``device_map``, ``fp32_norms`` and a
     classification head."""
+    reject_loop_routing_merge(adapter_dir)
     trust_remote_code = adapter_base_trust(adapter_dir, trust_remote_code)
     if streaming or find_expert_lora_adapter_shape(adapter_dir) is not None:
         reject_in_memory_options(task=task, device_map=device_map, fp32_norms=fp32_norms)

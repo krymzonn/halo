@@ -169,6 +169,33 @@ transformers writes every Mini class as a copy of Inkling 2's, so a patch on an 
 
 `tests/cpu/models/test_inkling2_loop.py` checks the patches reach Mini's classes, the message read against upstream's eager attention, one expert call per pass and one recompute per call, the counts (from both callbacks), FLOPs with and without LoRA and layout per call, and the refusals. `tests/cpu/models/test_inkling2_loop_stock_parity.py` checks the patched model's logits and gradients against stock transformers in fp32.
 
+### Inkling-2-Mini loop adapters
+
+Loop controls and pass-specific attention LoRA run in SFT and offline GRPO with ordinary PEFT LoRA on
+one rank, all parallelism axes at 1, and dequantized experts. Both native and local grouped-GEMM experts
+use the same router controls. The loop options refuse expert or quantized LoRA, frozen or low-precision
+expert banks, separate fp32 base masters, full-eval dtype conversions, merge-on-save, `torch_compile`,
+scratch initialization, MTP, routing replay and adapter sync. Leave `model_init_kwargs` empty:
+the adapter loader rebuilds the base from its checkpoint config. See
+[configuration fields](../reference/configuration-reference.md#inkling-2-mini-loop-fields).
+
+`pass_bias` adds an fp32 bias to the router logits of each core layer before sigmoid and top-k.
+`tied_pass_control` shares one bias row across the three passes of a layer. `message_readout` adds a
+rank-8 projection of the RMS-normalized fourth loop message on selected core layers. Passes 1 and 2
+share this projection; pass 0 uses only the bias. The bias and the readout's up projection start at
+zero. Include `mlp.gate` in `lora_modules_to_save` for loop adapters. Include `loop_router_control`
+only when either router mode is enabled.
+
+With `untied_loop_attn_lora`, each core pass selects its own LoRA factors for the text q/k/v, relative
+bias and output linears over the same frozen projection weights. Target the five logical `.linear`
+paths; Halo expands core targets to their per-pass leaves before PEFT wraps the model. This requires
+zero LoRA dropout and standard LoRA scaling, with no bias training, parameter targets or DoRA.
+Layers outside the core keep ordinary attention LoRA. Keep efficiency metrics off for pass-specific
+LoRA: the FLOPs estimator counts all three adapter leaves at every core visit.
+
+For unmerged generation and training reloads, use the
+[loop adapter checkpoint path](../reference/checkpoints.md#inkling-2-mini-loop-adapter-checkpoints).
+
 ## Measured
 
 The DAPO-Math run below ran without gradient checkpointing on the decoder layers, so its forward and backward time is not a checkpointed run's. The examples' runs ran with it, TRL's default for GRPO.

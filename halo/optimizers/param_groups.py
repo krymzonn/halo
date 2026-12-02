@@ -22,25 +22,42 @@ def decay_groups(
     weight_decay: float,
     *,
     keep_empty: bool = False,
+    loop_router_control_lr: float | None = None,
 ) -> list[dict[str, Any]]:
     """``[decay group, no-decay group]`` with names under torch's ``param_names`` key, which SR optimizers key noise
     by. ``keep_empty`` keeps an empty group, as the group count defines the index space of a saved optimizer state and
-    of a scheduler's per-group updates."""
+    of a scheduler's per-group updates. An explicit control LR splits the controls into their own decay pair."""
     decay_names = None if decay_parameters is None else set(decay_parameters)
     decay: list[tuple[str, Parameter]] = []
     no_decay: list[tuple[str, Parameter]] = []
+    control_decay: list[tuple[str, Parameter]] = []
+    control_no_decay: list[tuple[str, Parameter]] = []
     for name, param in named_parameters:
         if not param.requires_grad:
             continue
-        (decay if decay_names is None or name in decay_names else no_decay).append((name, param))
+        should_decay = decay_names is None or name in decay_names
+        if loop_router_control_lr is not None and "loop_router_control" in name.split("."):
+            (control_decay if should_decay else control_no_decay).append((name, param))
+        else:
+            (decay if should_decay else no_decay).append((name, param))
 
+    buckets = [(decay, weight_decay, {}), (no_decay, 0.0, {})]
+    if loop_router_control_lr is not None:
+        if not (control_decay or control_no_decay):
+            raise ValueError(
+                "loop_router_control_lr requires trainable loop_router_control parameters. "
+                "Enable loop routing and include loop_router_control in lora_modules_to_save, or unset the override."
+            )
+        control_lr = {"lr": loop_router_control_lr}
+        buckets.extend([(control_decay, weight_decay, control_lr), (control_no_decay, 0.0, control_lr)])
     return [
         {
             "params": [param for _, param in named],
             "param_names": [name for name, _ in named],
             "weight_decay": group_decay,
+            **options,
         }
-        for named, group_decay in ((decay, weight_decay), (no_decay, 0.0))
+        for named, group_decay, options in buckets
         if named or keep_empty
     ]
 

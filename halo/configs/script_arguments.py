@@ -2,7 +2,7 @@
 script-argument and trainer-config dataclasses mix in."""
 
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, get_args
 
 from huggingface_hub.serialization._base import parse_size_to_int
 from trl import ModelConfig
@@ -19,6 +19,7 @@ from halo.config_validation import (
 from halo.configs.parser import is_null_string
 from halo.env import torch_trace_dir
 from halo.model_loading.tokenizer_backend import TokenizerBackend
+from halo.models.families.inkling2_loop_routing import LoopRouterMode, validate_message_readout_layers
 from halo.models.moe.balancing import BalancingMode
 
 _DEFAULT_PROJECT = "default-project"
@@ -111,10 +112,29 @@ class ModelArguments(ModelConfig):
         default=False,
         metadata={"help": "Trust the checkpoint's remote modeling and tokenizer code when loading it."},
     )
+    inkling2_loop_router: LoopRouterMode = field(
+        default="off",
+        metadata={
+            "help": "Inkling-2-Mini LoRA only: train a per-pass router bias ('pass_bias') or that bias plus a "
+            "rank-8 readout of the previous pass's MLP message ('message_readout'). 'off' keeps the stock router."
+        },
+    )
+    tied_pass_control: bool = field(
+        default=False, metadata={"help": "Share one router bias row across all Inkling-2-Mini passes."}
+    )
+    message_readout_layers: list[int] | None = field(
+        default=None,
+        metadata={"help": "Physical decoder-layer indices for message_readout. Unset uses the last four loop layers."},
+    )
+    untied_loop_attn_lora: bool = field(
+        default=False,
+        metadata={"help": "Give each Inkling-2-Mini loop pass its own attention LoRA over a shared frozen weight."},
+    )
 
     def __post_init__(self):
         targets = self.lora_target_modules
         super().__post_init__()
+        self._validate_inkling2_loop_arguments()
         if not isinstance(targets, (list, tuple)):
             return
         patterns = [target for target in targets if _REGEX_ONLY_CHARACTERS & set(str(target))]
@@ -127,6 +147,28 @@ class ModelArguments(ModelConfig):
             )
         # TRL collapses a one-entry list to its bare entry, which PEFT reads as a regex: `[o_proj]` adapts nothing.
         self.lora_target_modules = list(targets)
+
+    def _validate_inkling2_loop_arguments(self) -> None:
+        mode = self.inkling2_loop_router
+        choices = get_args(LoopRouterMode)
+        if mode not in choices:
+            raise ValueError(f"inkling2_loop_router must be one of {choices}, got {mode!r}.")
+        for field_name in ("tied_pass_control", "untied_loop_attn_lora"):
+            if not isinstance(value := getattr(self, field_name), bool):
+                raise ValueError(f"{field_name} must be a boolean, got {value!r}.")
+        if (mode != "off" or self.untied_loop_attn_lora) and self.use_peft is not True:
+            raise ValueError("Inkling-2-Mini loop router control and untied attention LoRA require use_peft: true.")
+        if (mode != "off" or self.untied_loop_attn_lora) and self.lora_target_parameters:
+            raise ValueError(
+                "Inkling-2-Mini loop adapters require attention LoRA; leave lora_target_parameters unset."
+            )
+        if self.tied_pass_control and mode == "off":
+            raise ValueError("tied_pass_control requires inkling2_loop_router: pass_bias or message_readout.")
+        layers = self.message_readout_layers
+        if layers is not None:
+            if mode != "message_readout":
+                raise ValueError("message_readout_layers requires inkling2_loop_router: message_readout.")
+            validate_message_readout_layers(layers)
 
 
 @dataclass

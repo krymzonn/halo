@@ -16,6 +16,10 @@ from halo.configs.script_arguments import (
 @dataclass
 class OfflineGRPOScriptArguments(GenerationEvalArguments, CommonScriptArguments):
     PROJECT_NAME: ClassVar[str] = "offline-grpo-tuning"
+    initial_adapter_dir: str | None = field(
+        default=None,
+        metadata={"help": "Local unmerged PEFT adapter to initialize a fresh offline GRPO run (weights only)."},
+    )
 
 
 @dataclass

@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional, get_args
 
+from halo.config_validation import present, require_finite
 from halo.distributed import group_layout
 from halo.distributed.context_parallel.config import CPConfig
 from halo.distributed.expert_parallel.config import EPBufferBackend, EPConfig
@@ -56,6 +57,7 @@ class ParallelismConfig:
     fp32_non_ep_params: bool = False  # fp32 non-expert masters; compute stays bf16 via autocast
     fp32_grad_reduce: bool = False
     bf16_optimizer: bool | None = None  # AdamWBF16; None = on under bf16 with a default optim, off under DDP
+    loop_router_control_lr: float | None = None
     use_grouped_gemm: bool = True  # at ep_size=1 this alone applies the EP layers
 
     lowp: LowpSpec = field(default_factory=LowpSpec)
@@ -142,6 +144,7 @@ class ParallelismConfig:
         self._validate_lowp()
 
     def _validate_field_values(self) -> None:
+        require_finite(type(self).__name__, gt=0, **present(loop_router_control_lr=self.loop_router_control_lr))
         for axis in AXES:
             size = getattr(self, axis.size_field)
             if size < 1:

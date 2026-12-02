@@ -8,6 +8,7 @@ from collections.abc import Iterable
 import torch
 import torch.distributed as dist
 import torch.nn as nn
+from transformers.models.inkling2_loop.modeling_inkling2_loop import Inkling2LoopTopKRouter
 from transformers.utils.output_capturing import _CAN_RECORD_REGISTRY
 
 from halo.distributed.context_parallel.ulysses_model import UlyssesModel, find_ulysses_model
@@ -15,6 +16,11 @@ from halo.distributed.fsdp import IdentityParamSet, apply_fsdp2_for_dp, apply_fs
 from halo.distributed.mesh import tp_local_rank
 from halo.log import KEY_PREVIEW_COUNT
 from halo.model_loading.dtype import has_packed_quantized_params, resolve_training_dtype
+from halo.models.families.inkling2_loop_routing import (
+    LoopRouterControl,
+    get_inkling2_loop_design,
+    verify_loop_attention_aliases,
+)
 from halo.models.introspection.unwrapping import find_peft_model
 from halo.models.mtp.head import frozen_trunk_params
 from halo.runtime.collectives import nccl_safe_broadcast
@@ -100,6 +106,24 @@ def reject_unsynced_trainable_params(
     reject_across_ranks(reason, "unsynced trainable parameters")
 
 
+def _loop_peft_precision_param_ids(peft_model: nn.Module, config) -> set[int]:
+    """For installed loop designs, keep controls at fp32 and single-process gates at their loaded precision."""
+    if get_inkling2_loop_design(peft_model) is None:
+        return set()
+    keep_gates = getattr(config, "world_size", 0) == 1
+    excluded_ids = set()
+    for name, module in peft_model.named_modules():
+        # PEFT registers both the original and the active modules_to_save copy as children.
+        if isinstance(module, LoopRouterControl):
+            for param in module.parameters():
+                if param.dtype != torch.float32:
+                    raise RuntimeError(f"{name} must keep fp32 loop router parameters, got {param.dtype}.")
+                excluded_ids.add(id(param))
+        elif keep_gates and isinstance(module, Inkling2LoopTopKRouter):
+            excluded_ids.update(id(param) for param in module.parameters())
+    return excluded_ids
+
+
 class ModeSetupMixin:
     def _wrap_for_parallel_mode(self) -> None:
         """PP, EP+TP, EP+CP, CP, TP, EP, an accelerate-managed launch, or plain DP. TP and CP precede the EP branch,
@@ -146,6 +170,7 @@ class ModeSetupMixin:
                     excluded_params=self._fsdp_excluded_params(),
                     dp_replicate_size=config.dp_replicate_size,
                 )
+        verify_loop_attention_aliases(self.model)
         if mode and is_global_main_process():
             logger.info(f"✓ {mode} mode configured")
 
@@ -341,7 +366,7 @@ class ModeSetupMixin:
 
     def _cast_peft_params_to_compute_dtype(self) -> None:
         """Align trainable PEFT params to the surrounding storage dtype, so each ``fully_shard`` group has one dtype:
-        fp32 under ``fp32_non_ep_params``, else the bf16/fp16 compute dtype."""
+        fp32 under ``fp32_non_ep_params``, else the bf16/fp16 compute dtype, except where storage must be kept."""
         if self.parallelism_config.fp32_non_ep_params:
             target_dtype = torch.float32
         else:
@@ -352,10 +377,10 @@ class ModeSetupMixin:
         if peft_model is None:
             return
         # EP params: FSDP-ignored and deliberately fp32; downcasting breaks the router forward.
-        ep_param_ids = self._get_ep_param_ids()
+        excluded_ids = self._get_ep_param_ids() | _loop_peft_precision_param_ids(peft_model, self.parallelism_config)
         cast = 0
         for param in peft_model.parameters():
-            if id(param) in ep_param_ids:
+            if id(param) in excluded_ids:
                 continue
             if param.requires_grad and param.is_floating_point() and param.dtype != target_dtype:
                 param.data = param.data.to(target_dtype)
@@ -368,12 +393,15 @@ class ModeSetupMixin:
     def _upcast_non_ep_params_to_fp32(self):
         """Upcast the non-EP parameters to FP32 masters. The loaders already hold checkpoint-backed masters at FP32, so
         this changes only PEFT and wrapper-added parameters and a model handed in past those loaders."""
-        ep_param_ids = self._get_ep_param_ids()
+        model = self._top_level_model()
+        excluded_ids = self._get_ep_param_ids()
+        if (peft_model := find_peft_model(model)) is not None:
+            excluded_ids = excluded_ids | _loop_peft_precision_param_ids(peft_model, self.parallelism_config)
         upcast_count = 0
-        skipped_ep_count = 0
-        for _name, param in self._top_level_model().named_parameters():
-            if id(param) in ep_param_ids:
-                skipped_ep_count += 1
+        skipped_count = 0
+        for _name, param in model.named_parameters():
+            if id(param) in excluded_ids:
+                skipped_count += 1
                 continue
             # A QLoRA base is bnb Params4bit over uint8-packed storage; .float() would reinterpret nibbles as values.
             if param.dtype != torch.float32 and param.is_floating_point():
@@ -382,7 +410,7 @@ class ModeSetupMixin:
         if is_global_main_process():
             logger.info(
                 f"✓ FP32 master weights for {upcast_count} non-EP params "
-                f"(skipped {skipped_ep_count} EP params, compute stays BF16)"
+                f"(skipped {skipped_count} protected params, compute stays BF16)"
             )
 
     def _get_tp_rank(self) -> int:

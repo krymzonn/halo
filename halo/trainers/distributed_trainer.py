@@ -371,6 +371,17 @@ class DistributedTrainerMixin(
         """COLLECTIVE. Wrap the model for its parallel mode and run the post-wrap gates; call after
         ``super().__init__()``."""
         config = self.parallelism_config
+        if getattr(config, "loop_router_control_lr", None) is not None:
+            if (
+                self.optimizer is not None
+                or self.optimizer_cls_and_kwargs is not None
+                or self.lr_scheduler is not None
+            ):
+                raise ValueError("loop_router_control_lr requires Halo to build the optimizer and scheduler.")
+            if self.is_deepspeed_enabled or self._accelerate_manages_wrap:
+                raise ValueError(
+                    "loop_router_control_lr requires single-process training without DeepSpeed, FSDP or DDP."
+                )
         self._restore_trl_overrides()
         model_config = getattr(self.model, "config", None)
         if self.POLICY_GRADIENT_LOSS and model_config is not None:

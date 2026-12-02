@@ -123,7 +123,7 @@ precommit: lint ## format-check + lint (CI gate)
 	if command -v uvx >/dev/null 2>&1; then uvx ruff@$(RUFF_VERSION) format --check .; else ruff format --check .; fi
 
 test-cpu: ## pytest CPU tier inside the image
-	$(DOCKER_RUN_CPU) bash -lc "pytest -m cpu tests/cpu $(PYTEST_ARGS)"
+	$(DOCKER_RUN_CPU) bash -lc "pytest -m cpu tests/cpu tests/test_inkling2_loop_routing.py $(PYTEST_ARGS)"
 
 seed-hf-cache: ## fetch the Hub configs and tokenizers the CPU tier reads into HF_CACHE (tests/common/hub_seed.py)
 	@test -n "$(strip $(HF_CACHE))" || { echo "HF_CACHE is empty: there is no cache to seed"; exit 1; }

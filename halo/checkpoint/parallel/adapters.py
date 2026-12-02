@@ -10,6 +10,7 @@ import os
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 
 import torch
 from peft import PeftModel
@@ -30,12 +31,20 @@ from halo.checkpoint.adapters import (
 )
 from halo.checkpoint.atomic import apply_umask_mode, save_safetensors_file
 from halo.checkpoint.format import ADAPTER_SAFETENSORS_FILE, RESUME_ADAPTER_DIR
+from halo.checkpoint.loop_routing import (
+    LOOP_ROUTING_MANIFEST_FILE,
+    get_loop_fixture_identity,
+    is_loop_control_key,
+    read_loop_routing_manifest,
+    verify_loop_adapter_base,
+    write_loop_routing_manifest,
+)
 from halo.checkpoint.model_card import tag_model_card
 from halo.checkpoint.parallel.completeness import mark_resume_adapter_complete
 from halo.checkpoint.parallel.context import CheckpointContext
 from halo.checkpoint.parallel.reading import consensus_read
 from halo.checkpoint.sidecars import write_training_provenance
-from halo.checkpoint.weights_source import weights_read_at
+from halo.checkpoint.weights_source import weights_read_at, weights_read_from
 from halo.checkpoint.writing import adapter_save_dtype_caster
 from halo.distributed.expert_parallel.moe_layer.expert_lora import (
     expert_lora_checkpoint_shapes,
@@ -46,6 +55,7 @@ from halo.distributed.expert_parallel.moe_layer.layer import named_ep_layers
 from halo.distributed.fsdp import reshard_fsdp2_modules
 from halo.log import KEY_PREVIEW_COUNT
 from halo.model_loading.tokenizer_setup import vocabulary_grown
+from halo.models.families.inkling2_loop_routing import get_inkling2_loop_design
 from halo.models.introspection.param_roles import persistent_buffers
 from halo.models.introspection.unwrapping import (
     PEFT_BASE_MODEL_PREFIX,
@@ -125,12 +135,16 @@ def _cp_normalized_config(peft_config):
     return config or peft_config
 
 
-def _record_base(peft_model: PeftModel) -> None:
+def _record_base(peft_model: PeftModel, base_model) -> None:
     """Complete what each adapter config says of its base: ``base_model_name_or_path``, which ``get_peft_model`` reads
     off the wrapped module's ``__dict__`` (under CP that is the wrapper's and has none), and ``revision``, the Hub
     commit the weights were read at, without which a later load of the base takes the repo's default branch."""
-    name_or_path = getattr(base_transformers_model(peft_model), "name_or_path", None)
+    name_or_path = getattr(base_model, "name_or_path", None)
     revision = weights_read_at(peft_model)
+    if fixture := get_loop_fixture_identity(base_model):
+        source = weights_read_from(base_model)
+        if source and os.path.isdir(source) and revision is None:
+            name_or_path, revision = source, fixture
     for peft_config in peft_model.peft_config.values():
         if peft_config.base_model_name_or_path is None and name_or_path:
             peft_config.base_model_name_or_path = name_or_path
@@ -152,7 +166,9 @@ def save_peft_adapters(ctx: CheckpointContext, output_dir: str) -> None:
     ``save_pretrained`` does it unless DTensor adapters need resolving, a CP run's keys need respelling for a non-CP
     reload, or a mixed run's expert adapters join the attention ones in one file stock PEFT refuses."""
     peft_model = find_peft_model(ctx.model)
-    _record_base(peft_model)
+    base_model = base_transformers_model(peft_model)
+    loop_design = get_inkling2_loop_design(base_model)
+    _record_base(peft_model, base_model)
     peft_config = peft_model.peft_config["default"]
     is_cp_mode = ctx.parallelism_config.is_cp_mode
     mixed = ctx.has_expert_lora
@@ -193,7 +209,14 @@ def save_peft_adapters(ctx: CheckpointContext, output_dir: str) -> None:
             else:
                 peft_config.save_pretrained(output_dir)
             if state is not None:
-                write_adapter_file(_adapter_file_state(ctx, {**state, **expert_state}), output_dir)
+                payload = {**state, **expert_state}
+                write_adapter_file(
+                    payload if loop_design is not None else _adapter_file_state(ctx, payload), output_dir
+                )
+            if loop_design is not None:
+                write_loop_routing_manifest(output_dir, base_model)
+            else:
+                (Path(output_dir) / LOOP_ROUTING_MANIFEST_FILE).unlink(missing_ok=True)
             logger.info(f"Saved {saved}")
             write_training_provenance(ctx.model, output_dir)
             # The hand-written branches write no card, and PEFT rebuilds the tags from ``model_tags``, which only an
@@ -247,7 +270,11 @@ def read_adapter_across_ranks(
         adapter_weight_paths(adapter_dir), read_adapter_file, what=what, checkpoint=checkpoint
     )
     if path is not None:
-        reject_across_ranks(lora_scaling_mismatch(adapter_dir, attention, expert), what, ValueError)
+        guard = DeferredRankFailure(what, ValueError)
+        mismatch = guard.run(partial(lora_scaling_mismatch, adapter_dir, attention, expert))
+        if mismatch:
+            guard.reason = mismatch
+        guard.reject()
     return state, path
 
 
@@ -380,10 +407,43 @@ def remap_adapter_keys_to_live(
     return {normalized_to_live.get(normalize(key), key): value for key, value in state.items()}
 
 
-def restore_adapters(checkpoint: str, model, *, is_cp_mode: bool) -> str | None:
+def _precision_alignment(
+    live_tensors: dict[str, torch.Tensor], saved: dict[str, torch.Tensor], *, align: bool, checkpoint: str
+) -> list[tuple[torch.nn.Parameter, torch.Tensor]]:
+    """Validate adapter dtypes and stage any active parameter casts before mutating the model."""
+    alignment = []
+    mismatches = []
+    for key, value in saved.items():
+        target = live_tensors[key]
+        if is_loop_control_key(key) and (value.dtype != torch.float32 or target.dtype != torch.float32):
+            mismatches.append(f"{key}: loop controls require fp32 (saved {value.dtype}, live {target.dtype})")
+            continue
+        if value.dtype == target.dtype:
+            continue
+        alignable = key.endswith((".lora_A.weight", ".lora_B.weight", ".mlp.gate.weight")) and value.dtype in (
+            torch.float32,
+            torch.bfloat16,
+            torch.float16,
+        )
+        if align and alignable and isinstance(target, torch.nn.Parameter) and not isinstance(target, DTensor):
+            alignment.append((target, value.dtype))
+        else:
+            mismatches.append(f"{key}: saved {value.dtype}, live {target.dtype}")
+    if mismatches:
+        raise ValueError(f"Adapter dtype mismatch at {checkpoint}: {mismatches[:KEY_PREVIEW_COUNT]}.")
+    return [(target, target.detach().to(dtype=dtype)) for target, dtype in alignment]
+
+
+def restore_adapters(
+    checkpoint: str, model, *, is_cp_mode: bool, weights_only: bool = False, align_saved_precision: bool = False
+) -> str | None:
     """COLLECTIVE. Restore LoRA adapters onto a model whose base weights stay as built (an EP/CP rebuild, or a PEFT
     run's adapter-only checkpoint). Refuses on every rank, before any copy, another LoRA scaling and a key or shape
-    mismatch. Returns the adapter file restored from, or ``None`` when no rank holds one; rank-uniform either way."""
+    mismatch. A loop adapter or a ``weights_only`` initializer verifies the base and dtypes; an optimizer-free
+    inference rebuild may opt into ``align_saved_precision`` for active adapter weights. Returns the adapter file,
+    or ``None`` when no rank holds one; rank-uniform either way."""
+    if align_saved_precision and not weights_only:
+        raise ValueError("Precision alignment is only for a fresh weights-only PEFT rebuild.")
     unwrapped = unwrap_framework_wrappers(model)
     peft_model = find_peft_model(unwrapped)
     expert_spec = next(
@@ -396,6 +456,17 @@ def restore_adapters(checkpoint: str, model, *, is_cp_mode: bool) -> str | None:
         attention=peft_model.peft_config["default"].to_dict() if peft_model is not None else None,
         expert=expert_lora_config_fields(expert_spec) if expert_spec is not None else None,
     )
+    base_model = base_transformers_model(unwrapped)
+    guard = DeferredRankFailure(f"Adapter design verification at {checkpoint}", ValueError)
+    manifest = guard.run(
+        partial(read_loop_routing_manifest, checkpoint, adapter_keys=state or (), weight_path=loaded_path)
+    )
+    guard.run(
+        partial(
+            verify_loop_adapter_base, checkpoint, base_model, manifest, require_base=weights_only and bool(loaded_path)
+        )
+    )
+    guard.reject()
     if loaded_path is None:
         return None  # no adapters anywhere: full fine-tuning
 
@@ -408,20 +479,38 @@ def restore_adapters(checkpoint: str, model, *, is_cp_mode: bool) -> str | None:
         normalize=plain_module_name,
     )
     attn_state = {k: v for k, v in state.items() if not is_expert_lora_key(k)}
-    live_tensors = live_adapter_tensors(peft_model) if peft_model is not None else None
+    strict = weights_only or manifest is not None
+    guard = DeferredRankFailure(f"Selecting live adapter tensors at {checkpoint}")
+    live_tensors = guard.run(partial(live_adapter_tensors, peft_model)) if peft_model is not None else None
+    guard.reject()
     # Saver wrote CP-normalized keys; remap to live CP-wrapped names or all keys miss.
     if is_cp_mode and live_tensors is not None:
         attn_state = remap_adapter_keys_to_live(attn_state, live_tensors)
     if live_tensors is not None:
         attn_state = _with_tied_aliases(live_tensors, attn_state)
-        live_tensors = _without_unsaved_grown_rows(peft_model, live_tensors, attn_state, checkpoint)
+        if not strict:
+            live_tensors = _without_unsaved_grown_rows(peft_model, live_tensors, attn_state, checkpoint)
     # Joined before the expert load, whose own join precedes its first copy, so neither population writes until both
     # have matched on every rank.
-    model_type = getattr(getattr(base_transformers_model(unwrapped), "config", None), "model_type", None)
+    model_type = getattr(getattr(base_model, "config", None), "model_type", None)
     reject_across_ranks(
         _attention_adapter_mismatch(live_tensors, attn_state, checkpoint, model_type),
         f"PEFT adapter resume from {checkpoint}",
+        ValueError if strict else RuntimeError,
     )
+    if strict:
+        guard = DeferredRankFailure(f"Adapter precision at {checkpoint}", ValueError)
+        if expert_state or expert_spec is not None or live_tensors is None:
+            guard.reason = "Strict loop adapter reload requires PEFT without native expert LoRA."
+        if align_saved_precision and os.path.basename(loaded_path) != ADAPTER_SAFETENSORS_FILE:
+            guard.reason = f"Inference precision alignment requires {ADAPTER_SAFETENSORS_FILE} at {checkpoint}."
+        alignment = guard.run(
+            partial(_precision_alignment, live_tensors, attn_state, align=align_saved_precision, checkpoint=checkpoint)
+        )
+        guard.reject()
+        with torch.no_grad():
+            for tensor, data in alignment:
+                tensor.data = data
     load_expert_lora_adapters(expert_model, expert_state)
     if attn_state:
         _load_peft_adapter_state(live_tensors, attn_state)

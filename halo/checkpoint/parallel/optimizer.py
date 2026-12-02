@@ -19,6 +19,7 @@ from halo.checkpoint.format import (
     OPTIMIZER_META_FILE,
     OPTIMIZER_SHARD_GLOB,
     OPTIMIZER_STATE_FILES,
+    SCHEDULER_STATE_FILE,
     optimizer_shard_filename,
 )
 from halo.checkpoint.parallel.context import CheckpointLoadContext
@@ -34,6 +35,7 @@ from halo.distributed.expert_parallel.moe_layer.layer import named_ep_layers
 from halo.distributed.fsdp import reshard_fsdp2_modules
 from halo.hardware import available_host_ram_bytes
 from halo.log import KEY_PREVIEW_COUNT
+from halo.models.families.inkling2_loop_routing import get_inkling2_loop_design
 from halo.models.introspection.unwrapping import unwrap_toolkit_wrappers
 from halo.runtime.collectives import barrier, broadcast_from_rank0
 from halo.runtime.consensus import (
@@ -122,6 +124,31 @@ def _reject_unsharded_resume_over_optimizer_shards(checkpoint: str | None) -> No
             "it would silently restore no optimizer state while weights, step and LR schedule resume. Resume "
             "under the sharded topology that wrote the checkpoint, or delete every optimizer_shard_*.pt and "
             "optimizer_meta.pt to explicitly accept a cold optimizer."
+        )
+
+
+def _verify_loop_resume_lrs(checkpoint: str, optimizer) -> None:
+    """Verify the ordered initial group rates before the Trainer overwrites either the optimizer or scheduler."""
+    requested = [group.get("initial_lr", group["lr"]) for group in optimizer.param_groups]
+    saved = None
+    for name in OPTIMIZER_STATE_FILES:
+        path = os.path.join(checkpoint, name)
+        if os.path.isfile(path):
+            # Read the groups the Trainer will restore without paging in their moment tensors twice.
+            groups = torch.load(path, map_location="cpu", weights_only=True, mmap=True)["param_groups"]
+            saved = [group.get("initial_lr") for group in groups]
+            break
+    else:
+        # A save_only_model checkpoint can still restore its scheduler.
+        scheduler_path = os.path.join(checkpoint, SCHEDULER_STATE_FILE)
+        if os.path.isfile(scheduler_path):
+            saved = torch.load(scheduler_path, map_location="cpu", weights_only=True).get("base_lrs")
+    if saved is None or list(saved) != requested:
+        raise RuntimeError(
+            f"Inkling 2 loop adapter resume from {checkpoint} requires the same optimizer group count and "
+            f"initial learning rates: saved {saved}, requested {requested}. To change learning_rate or "
+            "loop_router_control_lr, start a fresh round with weights-only adapter initialization "
+            "(initial_adapter_dir for offline GRPO) and leave resume_from_checkpoint unset."
         )
 
 
@@ -255,6 +282,8 @@ class OptimizerShardStore:
     def _resume_unsharded(self, checkpoint: str | None) -> None:
         """Hand a non-sharded resume to the base Trainer, refusing per-rank shards it cannot read."""
         _reject_unsharded_resume_over_optimizer_shards(checkpoint)
+        if checkpoint is not None and get_inkling2_loop_design(self.model) is not None:
+            _verify_loop_resume_lrs(checkpoint, self.ctx.optimizer)
         self.ctx.super_load_optimizer_and_scheduler(checkpoint)
         # The base Trainer restores scheduler.pt only alongside an optimizer file. Rank 0's verdict, since
         # restore_lr_scheduler is collective.
