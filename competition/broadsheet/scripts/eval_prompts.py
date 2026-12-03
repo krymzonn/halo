@@ -7,6 +7,7 @@ from time import monotonic
 
 from competition.broadsheet.scripts.cpu_inkling2_baseline import ASSISTANT_TEXT, END_MESSAGE, PAD_TOKEN, render_prompt
 from competition.broadsheet.scripts.dataset_pipeline.common import canonical_json
+from competition.broadsheet.scripts.eval_general_retention import invalid_constant, unique_object
 
 
 def canonicalize_messages(messages):
@@ -17,7 +18,7 @@ def canonicalize_messages(messages):
                 function = call["function"]
                 arguments = function["arguments"]
                 if isinstance(arguments, str):
-                    arguments = json.loads(arguments)
+                    arguments = json.loads(arguments, object_pairs_hook=unique_object, parse_constant=invalid_constant)
                 if not isinstance(arguments, dict):
                     raise ValueError("assistant tool call arguments must be a JSON object")
                 function["arguments"] = arguments
@@ -60,9 +61,11 @@ def load_policy_inputs(path, model_name, revision, *, dtype, use_grouped_gemm):
     from transformers import AutoTokenizer  # noqa: PLC0415 -- GPU image
     from transformers.tokenization_utils_base import TOKENIZER_CONFIG_FILE  # noqa: PLC0415
 
-    from competition.broadsheet.loop_adapter import read_loop_adapter  # noqa: PLC0415
+    spec = None
+    if path:
+        from competition.broadsheet.loop_adapter import read_loop_adapter  # noqa: PLC0415
 
-    spec = read_loop_adapter(path) if path else None
+        spec = read_loop_adapter(path)
     if spec and (spec.base_name, spec.revision) != (model_name, revision):
         raise ValueError(f"{path} is not pinned to {model_name}@{revision}")
     if (
@@ -88,10 +91,16 @@ def load_policy_inputs(path, model_name, revision, *, dtype, use_grouped_gemm):
 
 def decoding_options(model, tokenizer, temperature=0.0):
     eos = model.generation_config.eos_token_id
+    stops = list(eos) if isinstance(eos, list) else ([] if eos is None else [eos])
+    end_message = tokenizer.convert_tokens_to_ids(END_MESSAGE)
+    if end_message is None or end_message == getattr(tokenizer, "unk_token_id", None):
+        raise ValueError(f"Tokenizer lacks the required stop token {END_MESSAGE}")
+    if end_message not in stops:
+        stops.append(end_message)
     options = {
         "use_cache": True,
         "do_sample": temperature > 0,
-        "eos_token_id": [*(eos if isinstance(eos, list) else [eos]), tokenizer.convert_tokens_to_ids(END_MESSAGE)],
+        "eos_token_id": stops,
         "pad_token_id": tokenizer.pad_token_id,
         "return_dict_in_generate": False,
     }
@@ -119,14 +128,18 @@ def generate_batch(model, tokenizer, batch, *, limit, decoding):
     return width, outputs
 
 
-def generate_rows(model, tokenizer, prompts, *, dev, batch_size, limit, decoding, label):
+def generate_rows(
+    model, tokenizer, prompts, *, dev, batch_size, limit, decoding, label, progress_stream=None, seed_batch=None
+):
     lines = [""] * len(prompts)
     batches = (len(prompts) + batch_size - 1) // batch_size
     for number, start in enumerate(range(0, len(prompts), batch_size), 1):
         batch = prompts[start : start + batch_size]
         progress = f"{label} batch={number}/{batches} size={len(batch)}"
-        print(f"{progress} starting", flush=True)  # noqa: T201
+        print(f"{progress} starting", file=progress_stream, flush=True)  # noqa: T201
         started = monotonic()
+        if seed_batch is not None:
+            seed_batch(batch)
         width, outputs = generate_batch(model, tokenizer, batch, limit=limit, decoding=decoding)
         for prompt, (text, _, stop) in zip(batch, outputs, strict=True):
             row = {
@@ -135,5 +148,9 @@ def generate_rows(model, tokenizer, prompts, *, dev, batch_size, limit, decoding
                 "finish_reason": "length" if stop is None else "eos",
             }
             lines[prompt.index] = canonical_json(row) + "\n"
-        print(f"{progress} padded_prompt_len={width} elapsed={monotonic() - started:.1f}s", flush=True)  # noqa: T201
+        print(  # noqa: T201
+            f"{progress} padded_prompt_len={width} elapsed={monotonic() - started:.1f}s",
+            file=progress_stream,
+            flush=True,
+        )
     return "".join(lines)
