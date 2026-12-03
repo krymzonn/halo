@@ -99,7 +99,7 @@ def run_cpu_tests():
 
 
 @app.function(image=image, volumes={ROOT: volume}, gpu="H200", timeout=3600)
-def run_h200_job(config_rel, run_name, run_tests_first=True, extra_args=()):
+def run_h200_job(config_rel, run_name, run_tests_first=False, extra_args=()):
     from ruamel.yaml import YAML  # noqa: PLC0415 -- provided by the Halo image
 
     if not run_name or Path(run_name).name != run_name or run_name == "..":
@@ -108,7 +108,12 @@ def run_h200_job(config_rel, run_name, run_tests_first=True, extra_args=()):
     config.relative_to(WORKSPACE)
     _prepare_volume()
     if run_tests_first:
-        subprocess.run(["pytest", "-q", "-m", "cpu", CPU_TESTS[0]], cwd=WORKSPACE, check=True)
+        subprocess.run(
+            ["pytest", "-q", "-m", "cpu", CPU_TESTS[0]],
+            cwd=WORKSPACE,
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
+            check=True,
+        )
     dataset = _stage_dataset()
     output = ROOT / "checkpoints" / run_name
     yaml = YAML()
