@@ -225,7 +225,19 @@ def _verify_manifest_config(manifest: dict, config: Mapping, keys: Iterable[str]
         raise ValueError(f"{where} disagrees with the PEFT config's type, base_model_name_or_path or revision.")
     keys = tuple(keys)
     markers = (manifest["router_mode"] != "off", manifest["untied_loop_attn_lora"])
-    if _loop_markers(config, ()) != markers or _loop_markers({}, keys) != markers:
+    config_control, config_attention = _loop_markers(config, ())
+    targets = config.get("target_modules")
+    if isinstance(targets, list):
+        # PEFT minimizes a list of module paths to suffixes (e.g. "by_pass.0").
+        # Resolve those against the actual attention leaves, not arbitrary by_pass modules.
+        leaves = {
+            key.rsplit(".lora_", 1)[0]
+            for key in keys
+            if ".lora_" in key and _loop_markers({}, (key,))[1]
+        }
+        if leaves:
+            config_attention = all(any(f".{leaf}".endswith(f".{target}") for target in targets) for leaf in leaves)
+    if (config_control, config_attention) != markers or _loop_markers({}, keys) != markers:
         raise ValueError(f"{where} disagrees with the saved loop control/pass-indexed attention keys or PEFT config.")
     depth = manifest["core_start"] + manifest["cache_offsets"][1]
     gates = {

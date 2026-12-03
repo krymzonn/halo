@@ -1066,6 +1066,7 @@ def test_strict_restore_refuses_corrupt_adapters_before_copying(pristine_checkpo
         "wrong-design": r"message_readout_layers",
         "wrong-fixture": r"fixture_identity",
         "wrong-scaling": r"scaling|lora_alpha",
+        "missing-pass-target": r"pass-indexed attention",
         "bad-digest": r"SHA-256",
         "missing-key": r"missing",
         "missing-gates": r"mlp.gate",
@@ -1092,6 +1093,8 @@ def test_strict_restore_refuses_corrupt_adapters_before_copying(pristine_checkpo
                     manifest["fixture_identity"] = config["revision"] = "different-pristine-weights"
                 elif corruption == "wrong-scaling":
                     config["lora_alpha"] *= 2
+                elif corruption == "missing-pass-target":
+                    config["target_modules"] = [t for t in config["target_modules"] if not t.endswith("by_pass.1")]
                 elif corruption == "bad-digest":
                     manifest["adapter_weights_sha256"] = "0" * 64
                 else:
@@ -1511,8 +1514,9 @@ def test_recipe_inputs(tmp_path, subtests):
         ]
     )
     expected = [-100] * len(tokens)
-    for position in (5, 6, 7, 11, 12):
-        expected[position] = tokens[position]
+    # Packed completion spans include the assistant marker and the terminating EOS.
+    expected[4:8] = tokens[4:8]
+    expected[10:13] = tokens[10:13]
     assert packed["input_ids"].tolist() == [tokens * 3]
     assert packed["labels"].tolist() == [expected * 3]
     assert packed["position_ids"].tolist() == [list(range(len(tokens))) * 3]
