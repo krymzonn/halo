@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: T201 -- CLI score reports
 """Offline proxy for the competition General Check; no inference or tool execution.
 
 # NOTE: Re-check Discord and the whitecircle/halo competition branch for new
@@ -204,7 +205,7 @@ def arguments_equal(actual, expected, schema):
         )
     if schema["type"] == "array":
         return len(actual) == len(expected) and all(
-            arguments_equal(a, b, schema["items"]) for a, b in zip(actual, expected)
+            arguments_equal(a, b, schema["items"]) for a, b in zip(actual, expected, strict=True)
         )
     return actual == expected if schema["type"] == "number" else json_equal(actual, expected)
 
@@ -308,6 +309,8 @@ def score(items, results):
     by_skill = {}
     for skill in SKILLS:
         keys = [key for key, item in items.items() if item["skill"] == skill]
+        if not keys:
+            continue
         passed = sum(results[key][0] for key in keys)
         by_skill[skill] = {"passed": passed, "total": len(keys), "pass_rate_pct": 100 * passed / len(keys)}
     leaking_ids = [key for key in items if results[key][1]]
