@@ -45,17 +45,13 @@ def _load_model(adapter):
     options = {"attn_implementation": "sdpa", "dtype": torch.bfloat16}
     if adapter:
         path = (ROOT / adapter).resolve(strict=True)
-        path.relative_to(ROOT)
+        path.relative_to(ROOT.resolve())
         config = json.loads((path / "adapter_config.json").read_text())
         if (config.get("base_model_name_or_path"), config.get("revision")) != (MODEL, REVISION):
             raise ValueError(f"{path} is not pinned to {MODEL}@{REVISION}")
         return load_loop_adapter(path, device="cuda", use_grouped_gemm=True, **options)
-    from transformers import AutoTokenizer  # noqa: PLC0415
-
     pc = ParallelismConfig(world_size=1, gpus_per_node=1, use_grouped_gemm=True)
-    model = load_distributed_model(MODEL, pc, revision=REVISION, trust_remote_code=False, **options)
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)
-    return model, tokenizer
+    return load_distributed_model(MODEL, pc, revision=REVISION, trust_remote_code=False, **options)
 
 
 def _generate_rows(model, tokenizer, items, *, dev, limit, decoding, stops):
