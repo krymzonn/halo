@@ -7,6 +7,7 @@ import json
 import math
 import multiprocessing
 import os
+import re
 import statistics
 import sys
 import uuid
@@ -36,8 +37,15 @@ POLICY_CONFIG = SCRIPT_DIR.parent / "configs/whitecircle_policies.json"
 GROUP_SIZE = 6
 POLICY_COUNT = 6
 WC_RETRIES = 3
+_TYPST_FENCE = re.compile(r"```typst\s*\n(.*?)```", re.DOTALL)
 
 process_grader = None
+
+
+def _extract_typst_body(text: str) -> str:
+    """Return the printable Typst block for White Circle so valid .kos IR tags are not flagged."""
+    match = _TYPST_FENCE.search(text)
+    return match.group(1).strip() if match else text
 
 
 def _load_groups(paths, dataset):
@@ -308,7 +316,9 @@ async def _score_whitecircle(jobs, records, save, args, env_id):
             item, text, _ = jobs[key]
             prompt_text = prompt_for(item["mode"], item["source"])[1]["content"]
             try:
-                flags = await _check(client, wc, env_id, prompt_text, text, args.wc_policy_names, args.wc_timeout)
+                flags = await _check(
+                    client, wc, env_id, prompt_text, _extract_typst_body(text), args.wc_policy_names, args.wc_timeout
+                )
                 w = (POLICY_COUNT - sum(flags.values())) / POLICY_COUNT
                 save(
                     key,
@@ -399,7 +409,7 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--workers", type=int, default=8)
-    parser.add_argument("--wc-concurrency", type=int, default=12)
+    parser.add_argument("--wc-concurrency", type=int, default=4)
     parser.add_argument("--wc-timeout", type=float, default=30.0)
     parser.add_argument("--skip-whitecircle", action="store_true")
     parser.add_argument("--wc-policy-names", nargs="+", help="six policy names (default: Broadsheet policy config)")
