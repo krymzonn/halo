@@ -19,13 +19,14 @@ from uuid import uuid4
 import modal
 
 from competition.broadsheet.scripts import eval_general_retention as retention
-from competition.broadsheet.scripts.cpu_inkling2_baseline import END_MESSAGE, MODEL, PAD_TOKEN
+from competition.broadsheet.scripts.cpu_inkling2_baseline import MODEL, PAD_TOKEN
 from competition.broadsheet.scripts.dataset_pipeline.common import canonical_json, read_jsonl, write_json
-from competition.broadsheet.scripts.eval_prompts import generate_rows, prepare_prompts
+from competition.broadsheet.scripts.eval_prompts import decoding_options as _decoding
+from competition.broadsheet.scripts.eval_prompts import generate_rows, load_policy_inputs, prepare_prompts
+from competition.broadsheet.scripts.hf_artifacts import REVISION
 from competition.broadsheet.scripts.run_modal import ROOT, _hf_secret, _prepare_volume, image, volume
 
 app = modal.App("halo-broadsheet-eval")
-REVISION = "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9"
 DEV = "dev_predictions.jsonl"
 RET = "retention_predictions.jsonl"
 
@@ -43,11 +44,6 @@ def _validate_sizes(dev_batch_size, ret_batch_size, limit_dev, limit_ret, max_ne
 
 
 def _prepare_arms(arms, dev_items, retention_items, *, dtype, use_grouped_gemm):
-    from transformers import AutoTokenizer  # noqa: PLC0415 -- Halo image
-    from transformers.tokenization_utils_base import TOKENIZER_CONFIG_FILE  # noqa: PLC0415
-
-    from competition.broadsheet.loop_adapter import read_loop_adapter  # noqa: PLC0415
-
     prepared = {}
     plans = []
     names = set()
@@ -63,47 +59,16 @@ def _prepare_arms(arms, dev_items, retention_items, *, dtype, use_grouped_gemm):
         if adapter is not None:
             path = (ROOT / adapter).resolve(strict=True)
             path.relative_to(ROOT.resolve())
-        # Only share prompt IDs when both arms read the very same tokenizer files.
-        source = path if path and (path / TOKENIZER_CONFIG_FILE).is_file() else MODEL
-        if source not in prepared:
-            tokenizer = AutoTokenizer.from_pretrained(
-                source,
-                revision=REVISION if source == MODEL else None,
-                local_files_only=source != MODEL,
-                trust_remote_code=False,
-            )
-            tokenizer.padding_side = "left"
-            tokenizer.pad_token = PAD_TOKEN
-            prepared[source] = (
+        if path not in prepared:
+            spec, tokenizer = load_policy_inputs(path, MODEL, REVISION, dtype=dtype, use_grouped_gemm=use_grouped_gemm)
+            prepared[path] = (
+                spec,
                 tokenizer,
                 prepare_prompts(tokenizer, dev_items, dev=True),
                 prepare_prompts(tokenizer, retention_items, dev=False),
             )
-        spec = read_loop_adapter(path) if path else None
-        if spec and (spec.base_name, spec.revision) != (MODEL, REVISION):
-            raise ValueError(f"{path} is not pinned to {MODEL}@{REVISION}")
-        if (
-            spec
-            and spec.manifest
-            and (
-                spec.manifest["dtype"] != str(dtype).removeprefix("torch.")
-                or spec.manifest["use_grouped_gemm"] != use_grouped_gemm
-            )
-        ):
-            raise ValueError(f"{path} is incompatible with dtype={dtype}, use_grouped_gemm={use_grouped_gemm}")
-        plans.append((arm, output, spec, *prepared[source]))
+        plans.append((arm, output, *prepared[path]))
     return plans
-
-
-def _decoding(model, tokenizer):
-    eos = model.generation_config.eos_token_id
-    return {
-        "use_cache": True,
-        "do_sample": False,
-        "eos_token_id": [*(eos if isinstance(eos, list) else [eos]), tokenizer.convert_tokens_to_ids(END_MESSAGE)],
-        "pad_token_id": tokenizer.pad_token_id,
-        "return_dict_in_generate": False,
-    }
 
 
 @app.function(image=image, volumes={ROOT: volume}, gpu="H200", timeout=24 * 3600)
@@ -175,12 +140,10 @@ def generate_eval(
         print(f"{label} starting run={output.name}", flush=True)  # noqa: T201
         model = load_adapter_view(resident, spec, **options) if spec and not single else resident
         print(f"{label} ready elapsed={monotonic() - started:.1f}s", flush=True)  # noqa: T201
-        decoding = _decoding(model, tokenizer)
-        if temperature > 0:
-            # In multi-arm calls the preceding checkpoint must not advance this arm's RNG.
-            if not single:
-                torch.manual_seed(seed)
-            decoding.update(do_sample=True, temperature=temperature, top_p=0.95, top_k=0)
+        decoding = _decoding(model, tokenizer, temperature)
+        if temperature > 0 and not single:
+            # The preceding checkpoint must not advance this arm's RNG.
+            torch.manual_seed(seed)
         output.mkdir(parents=True)
         payloads = {}
         for name, prompts, size, limit in (
