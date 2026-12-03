@@ -37,9 +37,9 @@ _RESTARTS_ATTR = "_inkling2_restarts"
 def _router_forward(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """The upstream router matmuls fp32 hidden states against a weight transformers pins to fp32; the toolkit trains
     that weight at the run dtype (FSDP2 takes one dtype per shard group), so it is upcast at use."""
-    flat = hidden_states.float().reshape(-1, self.hidden_dim)
-    logits = F.linear(flat, self.weight.float())
-    logits = condition_loop_logits(self, logits)
+    flat = hidden_states.reshape(-1, self.hidden_dim)
+    logits = F.linear(flat.float(), self.weight.float())
+    logits = condition_loop_logits(self, logits, router_input=flat)
     scores = self.score_fn(logits)
     indices = torch.topk(scores + self.e_score_correction_bias, self.top_k, dim=-1, sorted=False).indices
     weights = scores.gather(1, indices)

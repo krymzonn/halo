@@ -80,7 +80,7 @@ def parse_args(argv=None):
     roll.add_argument("--max-new-tokens", type=_positive, default=3072)
 
     offline = commands.add_parser("offline", parents=[common], help="train from scored groups and an SFT parent")
-    offline.add_argument("--arm", required=True)
+    offline.add_argument("--arm", required=True, help="Saved SFT arm name, adapter directory, or checkpoint archive")
     offline.add_argument("--scored", type=Path, required=True)
     offline.add_argument("--candidate", type=safe_name, required=True)
     offline.add_argument("--config", type=Path)

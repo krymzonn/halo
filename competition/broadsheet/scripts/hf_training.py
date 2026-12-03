@@ -30,7 +30,17 @@ from competition.broadsheet.scripts.hf_artifacts import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
-SFT_ARMS = {"B": "B", "B_untied": "B", "C": "C", "C_tied": "C_tied", "C_untied": "C_untied", "D_untied": "D"}
+SFT_ARMS = {
+    "B": "B",
+    "B_untied": "B",
+    "C": "C",
+    "C_tied": "C_tied",
+    "C_untied": "C_untied",
+    "D_untied": "D",
+    "E_blap": "E_blap",
+    "E_blap_m2": "E_blap_m2",
+}
+_BLAP_RECIPE_FIELDS = ("blap_rank", "blap_late_rank", "blap_late_layers")
 _SFT_FIELDS = frozenset(
     {
         "conversation_field",
@@ -46,25 +56,47 @@ _SFT_FIELDS = frozenset(
 _RESUME_FILES = ("optimizer.pt", "rng_state.pth", "scheduler.pt", "trainer_state.json")
 
 
-def _arm_from_checkpoint(parent):
+def _checkpoint_manifest(parent, *, verify=False):
+    if verify:
+        from halo.checkpoint.loop_routing import read_loop_routing_manifest  # noqa: PLC0415 -- worker image only
+
+        return read_loop_routing_manifest(str(parent))
     sidecar = parent / "router_design.json"
-    if not sidecar.is_file():
-        return "B"
-    manifest = json.loads(sidecar.read_bytes())
+    return json.loads(sidecar.read_bytes()) if sidecar.is_file() else None
+
+
+def _checkpoint_design(parent, manifest):
+    if manifest is None:
+        return "B", {}
     by_design = {
         ("off", True, False): "B_untied",
         ("pass_bias", False, False): "C",
         ("pass_bias", False, True): "C_tied",
         ("pass_bias", True, False): "C_untied",
         ("message_readout", True, False): "D_untied",
+        ("blap", True, False): "E_blap",
+        ("blap_message_readout", True, False): "E_blap_m2",
     }
     arm = by_design.get((manifest["router_mode"], manifest["untied_loop_attn_lora"], manifest["tied_pass_control"]))
     if not arm:
         raise ValueError("Parent checkpoint is outside the Broadsheet SFT ladder")
-    return arm
+    blap = arm in ("E_blap", "E_blap_m2")
+    schema = 2 if blap else 1
+    if (
+        type(manifest.get("schema")) is not int
+        or manifest["schema"] != schema
+        or manifest.get("halo_implementation") != f"halo-inkling2-loop-routing-v{schema}"
+    ):
+        raise ValueError(f"Expected a v{schema} router design for {arm} in {parent}")
+    inherited = _BLAP_RECIPE_FIELDS if blap else ()
+    if arm in ("D_untied", "E_blap_m2"):
+        inherited = (*inherited, "message_readout_layers")
+    if not all(key in manifest for key in inherited) or (blap and "blap_layers" not in manifest):
+        raise ValueError(f"Incomplete router design for {arm} in {parent}")
+    return arm, {key: manifest[key] for key in inherited}
 
 
-def _recipe(args, arm, work, yaml):
+def _recipe(args, arm, work, yaml, *, parent_fields):
     offline = args.command == "offline"
     template = ROOT / "competition/configs" / f"inkling2-{SFT_ARMS[arm]}.yaml"
     recipe = yaml.load(template)
@@ -106,6 +138,7 @@ def _recipe(args, arm, work, yaml):
             overrides["warmup_steps"] = min(args.warmup_ratio, math.nextafter(1.0, 0.0))
         return {**recipe, **overrides}, overrides
 
+    recipe.update(parent_fields)
     for key in _SFT_FIELDS:
         recipe.pop(key, None)
     overrides["initial_adapter_dir"] = str(work / "parent")
@@ -145,6 +178,7 @@ def _recipe(args, arm, work, yaml):
         "untied_loop_attn_lora",
         "tied_pass_control",
         "message_readout_layers",
+        *_BLAP_RECIPE_FIELDS,
         "reasoning_effort_field",
         "pad_token",
         "chat_template",
@@ -275,14 +309,14 @@ def _stage_scored(args, work, recipe):
     }
 
 
-def _verify_checkpoint(path, arm, *, resume):
+def _verify_checkpoint(path, arm=None, *, resume):
     required = ["adapter_config.json", "tokenizer_config.json"]
     if resume:
         required.extend(_RESUME_FILES)
     missing = [key for key in required if not (path / key).is_file() or not (path / key).stat().st_size]
     if missing:
         raise ValueError(f"Incomplete checkpoint {path}: missing {missing}")
-    if _arm_from_checkpoint(path) != arm:
+    if arm is not None and _checkpoint_design(path, _checkpoint_manifest(path))[0] != arm:
         raise ValueError(f"Saved router design disagrees with {arm}")
     config = json.loads((path / "adapter_config.json").read_bytes())
     if (config.get("base_model_name_or_path"), config.get("revision"), config.get("peft_type")) != (
@@ -451,6 +485,7 @@ def train(args):
     if output in inputs or output in control_dir.parents or (offline and output.resolve() == args.scored.resolve()):
         raise ValueError("Parent, data, recipe and training output paths must be disjoint")
     arm = args.arm
+    parent_fields = {}
     metadata = {
         "run": args.run,
         "phase": args.command,
@@ -464,7 +499,14 @@ def train(args):
         for path in (output, control_dir, *inputs):
             if path.exists() or path.is_symlink():
                 raise FileExistsError(f"Training requires a fresh path: {path}")
-    if offline and (not args.dry_run or arm not in SFT_ARMS):
+    preview_template = (
+        offline
+        and args.dry_run
+        and arm in SFT_ARMS
+        and not Path(arm).exists()
+        and not any((run_dir(args) / phase / arm).exists() for phase in ("sft", "offline"))
+    )
+    if offline and not preview_template:
         source = checkpoint_source(args, args.arm)
         if source.resolve().is_relative_to(output.resolve()) or output.resolve().is_relative_to(source.resolve()):
             raise ValueError("Offline parent checkpoint and output must be disjoint")
@@ -473,10 +515,18 @@ def train(args):
             parent = source
             if not (inspect_only and (parent / "adapter_config.json").is_file()):
                 parent = materialize_checkpoint(source, (Path(tmp) if inspect_only else work) / "parent")
-            actual = _arm_from_checkpoint(parent)
+            manifest = _checkpoint_manifest(parent, verify=not args.dry_run)
+            actual, parent_fields = _checkpoint_design(parent, manifest)
             if not args.dry_run:
-                weights = _verify_checkpoint(parent, actual, resume=False)
-                hashes = {p.relative_to(parent).as_posix(): file_sha256(p) for p in parent.rglob("*") if p.is_file()}
+                weights = _verify_checkpoint(parent, resume=False)
+                hashes = {}
+                if manifest is not None:
+                    hashes["adapter_config.json"] = manifest["adapter_config_sha256"]
+                    hashes[weights.name] = manifest["adapter_weights_sha256"]
+                for path in parent.rglob("*"):
+                    name_in_checkpoint = path.relative_to(parent).as_posix()
+                    if path.is_file() and name_in_checkpoint not in hashes:
+                        hashes[name_in_checkpoint] = file_sha256(path)
                 metadata.update(
                     parent=str(source),
                     parent_arm=actual,
@@ -489,7 +539,7 @@ def train(args):
         arm = actual
     yaml = YAML(typ="safe")
     yaml.default_flow_style = False
-    recipe, overrides = _recipe(args, arm, work, yaml)
+    recipe, overrides = _recipe(args, arm, work, yaml, parent_fields=parent_fields)
     metadata["data_revision"] = DATA_REVISION
     if not args.dry_run:
         if not offline:

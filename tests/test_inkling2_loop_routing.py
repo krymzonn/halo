@@ -25,7 +25,13 @@ from transformers import Trainer, TrainingArguments
 from transformers.models.inkling2_loop.modeling_inkling2_loop import Inkling2LoopForConditionalGeneration
 from trl import SFTConfig
 
-from competition.broadsheet.loop_adapter import load_loop_adapter, local_loop_base_identity
+from competition.broadsheet.loop_adapter import (
+    load_adapter_view,
+    load_loop_adapter,
+    load_pristine_base,
+    local_loop_base_identity,
+    read_loop_adapter,
+)
 from competition.broadsheet.scripts.stage_sft import OUTPUT, build_splits
 from halo.checkpoint.format import ADAPTER_CONFIG_FILE, ADAPTER_SAFETENSORS_FILE
 from halo.checkpoint.loop_routing import LOOP_ROUTING_MANIFEST_FILE, read_loop_routing_manifest, stamp_loop_routing_run
@@ -77,12 +83,17 @@ pytestmark = pytest.mark.cpu
 DEPTH, START, END, PASSES, HIDDEN, EXPERTS, TOP_K = 8, 2, 6, 3, 128, 8, 2
 OFFSETS = (0, 6, 10)
 READOUT_LAYERS = (4, 5)
+BLAP_ARMS = ("E_blap", "E_blap_m2")
+BLAP_OPTIONS = {"blap_rank": 8, "blap_late_rank": 16, "blap_late_layers": READOUT_LAYERS}
 ARMS = {
     "B": ("off", False, False, None),
+    "B_untied": ("off", False, True, None),
     "C": ("pass_bias", False, False, None),
     "C_tied": ("pass_bias", True, False, None),
     "C_untied": ("pass_bias", False, True, None),
     "D": ("message_readout", False, True, READOUT_LAYERS),
+    "E_blap": ("blap", False, True, None),
+    "E_blap_m2": ("blap_message_readout", False, True, READOUT_LAYERS),
 }
 ATTENTION_TARGETS = (
     r".*(?:language_model|model)\.layers\.\d+\.self_attn\."
@@ -103,10 +114,10 @@ def _cpu_model_settings():
         torch.set_num_threads(previous_threads)
 
 
-def _tiny(*, composite=True, passes=PASSES):
+def _tiny(*, composite=True, passes=PASSES, **overrides):
     family = TINY_MOE_VLM_FAMILIES["inkling2_loop"] if composite else TINY_MOE_FAMILIES["inkling2_loop_text"]
     torch.manual_seed(0)
-    model = tiny_family_model(family, overrides={"loop_num_passes": passes})
+    model = tiny_family_model(family, overrides={"loop_num_passes": passes, **overrides})
     excite_messages(model)
     return model
 
@@ -141,6 +152,7 @@ def _install(model, arm):
         tied_pass_control=tied,
         message_readout_layers=readout,
         untied_loop_attn_lora=untied,
+        **(BLAP_OPTIONS if arm in BLAP_ARMS else {}),
     )
     apply_inkling2_loop_routing(model, design)
     return design
@@ -160,6 +172,7 @@ def _model_arguments(arm):
         tied_pass_control=tied,
         message_readout_layers=list(readout) if readout is not None else None,
         untied_loop_attn_lora=untied,
+        **(BLAP_OPTIONS if arm in BLAP_ARMS else {}),
     )
 
 
@@ -270,7 +283,7 @@ def test_design_and_pass_map(arm):
     pristine = {name: id(param) for name, param in model.named_parameters()}
     rng = torch.random.get_rng_state()
     design = _install(model, arm)
-    if mode == "off":
+    if arm == "B":
         assert design is None
     else:
         assert (design.core_start, design.core_end, design.num_passes) == (START, END, PASSES)
@@ -282,6 +295,8 @@ def test_design_and_pass_map(arm):
     assert {name: id(param) for name, param in model.named_parameters()} == installed
     assert set(pristine.values()) <= set(installed.values())
     controls = {}
+    expected_count = 0
+    rows = 1 if tied else PASSES
     for index, layer in enumerate(layers):
         in_core = START <= index < END
         for path in INKLING2_ATTENTION_LINEARS:
@@ -292,16 +307,25 @@ def test_design_and_pass_map(arm):
         control = layer.loop_router_control
         controls[index] = control
         assert isinstance(control, LoopRouterControl)
-        assert control.pass_bias.shape == (1 if tied else PASSES, EXPERTS)
-        assert torch.count_nonzero(control.pass_bias) == 0
         readout_names = {"message_down.weight", "message_up.weight"} if readout and index in readout else set()
-        assert set(dict(control.named_parameters())) == {"pass_bias", *readout_names}
+        if readout_names:
+            expected_count += 8 * (HIDDEN + EXPERTS)
+        if arm in BLAP_ARMS:
+            rank = 16 if index in READOUT_LAYERS else 8
+            assert control.pass_bias is None
+            assert control.slope_down.weight.shape == (rank, HIDDEN)
+            assert control.slope_down.bias is None
+            assert control.slope_up.shape == (rows, EXPERTS, rank)
+            assert torch.count_nonzero(control.slope_down.weight) > 0
+            assert torch.count_nonzero(control.slope_up) == 0
+            assert set(dict(control.named_parameters())) == {"slope_down.weight", "slope_up", *readout_names}
+            expected_count += rank * (HIDDEN + rows * EXPERTS)
+        else:
+            assert control.pass_bias.shape == (rows, EXPERTS)
+            assert torch.count_nonzero(control.pass_bias) == 0
+            assert set(dict(control.named_parameters())) == {"pass_bias", *readout_names}
+            expected_count += rows * EXPERTS
         assert {param.dtype for param in control.parameters()} == {torch.float32}
-    expected_count = (
-        (END - START) * (1 if tied else PASSES) * EXPERTS + len(readout or ()) * 8 * (HIDDEN + EXPERTS)
-        if mode != "off"
-        else 0
-    )
     assert sum(param.numel() for control in controls.values() for param in control.parameters()) == expected_count
     if readout:
         reordered = resolve_inkling2_loop_design(
@@ -309,6 +333,7 @@ def test_design_and_pass_map(arm):
             router_mode=mode,
             message_readout_layers=list(reversed(readout)),
             untied_loop_attn_lora=untied,
+            **(BLAP_OPTIONS if arm in BLAP_ARMS else {}),
         )
         assert reordered == design
         left, right = (controls[index] for index in readout)
@@ -339,6 +364,54 @@ def test_invalid_readout_layers_are_refused_without_installing(readout):
         design = resolve_inkling2_loop_design(model, router_mode="message_readout", message_readout_layers=readout)
         apply_inkling2_loop_routing(model, design)
     assert all(not hasattr(layer, "loop_router_control") for layer in _layers(model))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("blap_rank", 0),
+        ("blap_rank", True),
+        ("blap_late_rank", 1.5),
+        ("blap_late_layers", []),
+        ("blap_late_layers", [START, START]),
+        ("blap_late_layers", [END]),
+    ],
+)
+def test_invalid_blap_options_are_refused(field, value):
+    model = _tiny()
+    with pytest.raises(ValueError, match=field):
+        resolve_inkling2_loop_design(model, router_mode="blap", **{field: value})
+
+
+def test_blap_resolver_defaults_and_tied_control():
+    model = _tiny()
+    for field in BLAP_OPTIONS:
+        for mode in ("off", "pass_bias", "message_readout"):
+            with pytest.raises(ValueError, match=r"blap_\*"):
+                resolve_inkling2_loop_design(model, router_mode=mode, **{field: BLAP_OPTIONS[field]})
+            with pytest.raises(ValueError, match=r"blap_\*"):
+                ModelArguments(inkling2_loop_router=mode, use_peft=True, **{field: BLAP_OPTIONS[field]})
+    with pytest.raises(ValueError, match="message_readout_layers"):
+        resolve_inkling2_loop_design(model, router_mode="blap", message_readout_layers=READOUT_LAYERS)
+
+    design = resolve_inkling2_loop_design(model, router_mode="blap", tied_pass_control=True, blap_rank=5)
+    assert design.blap_layers == design.blap_late_layers == tuple(range(START, END))
+    assert design.blap_rank == design.blap_late_rank == 5
+    apply_inkling2_loop_routing(model, design)
+    control = _layers(model)[START].loop_router_control
+    assert control.slope_up.shape == (1, EXPERTS, 5)
+    flat = torch.randn(3, HIDDEN)
+    logits = torch.randn(3, EXPERTS)
+    for bad_input in (None, flat[1:], flat.unsqueeze(0)):
+        with pytest.raises(ValueError, match="router_input"):
+            control(logits, pass_idx=0, messages=None, router_input=bad_input)
+    with torch.no_grad():
+        control.slope_up.normal_(std=0.1)
+        expected = control(logits, pass_idx=0, messages=None, router_input=flat)
+        assert not torch.equal(expected, logits)
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            for p in range(PASSES):
+                _assert_bytes(control(logits, pass_idx=p, messages=None, router_input=flat), expected)
 
 
 def test_only_mini_core_is_tagged_and_a_conflicting_install_is_refused():
@@ -416,7 +489,8 @@ def test_frames_restore_the_outer_model_after_an_exception():
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(("arm", "composite"), [*((arm, True) for arm in ARMS), ("D", False)])
 def test_zero_step_matches_stock(arm, composite, backend, monkeypatch):
-    stock = _tiny(composite=composite)
+    top_k = {"n_routed_experts": 16, "num_experts_per_tok": 8} if arm in BLAP_ARMS else {}
+    stock = _tiny(composite=composite, **top_k)
     model = copy.deepcopy(stock)
     for base in (stock, model):
         _prepare_backend(base, backend, monkeypatch)
@@ -440,6 +514,9 @@ def test_zero_step_matches_stock(arm, composite, backend, monkeypatch):
     assert torch.isfinite(actual.loss)
     _assert_bytes(actual.logits, expected.logits)
     _assert_bytes(actual.loss, expected.loss)
+    if arm in BLAP_ARMS:
+        assert all(indices.shape[-1] == 8 for _, _, indices in actual_visits.values())
+        _assert_cached_generation(candidate, _read_generation(stock))
 
 
 def _reference_route(flat, gate, control, p, message, eps):
@@ -516,6 +593,110 @@ def test_condition_moves_both_routers_once(monkeypatch):
             assert param.grad is not None and torch.count_nonzero(param.grad) > 0
 
 
+@pytest.mark.parametrize("arm", BLAP_ARMS)
+@pytest.mark.parametrize("input_dtype", [torch.float32, torch.bfloat16])
+def test_blap_router_parity_and_pass_isolation(arm, input_dtype, monkeypatch):
+    native = _tiny()
+    grouped = copy.deepcopy(native)
+    _prepare_backend(grouped, "grouped", monkeypatch)
+    for base in (native, grouped):
+        _install(base, arm)
+    for base in (native, grouped):
+        _wrap(base, arm)
+    flat = torch.randn(5, HIDDEN, generator=torch.Generator().manual_seed(7)).to(input_dtype).requires_grad_()
+    messages = (None, flat.detach().roll(1, -1), flat.detach().roll(2, -1))
+
+    def check_router_input(_module, _args, kwargs):
+        _assert_bytes(kwargs["router_input"], flat)
+
+    for index in (START, READOUT_LAYERS[0]):
+        layers = [_layers(base)[index] for base in (native, grouped)]
+        for layer in layers:
+            control = _active(layer.loop_router_control)
+            rng = torch.Generator().manual_seed(index)
+            with torch.no_grad():
+                control.slope_up.normal_(std=0.1, generator=rng)
+                if control.message_up is not None:
+                    control.message_up.weight.normal_(std=0.1, generator=rng)
+            with control.register_forward_pre_hook(check_router_input, with_kwargs=True):
+                _route_in_frame(layer, flat, 0, None)
+        gate, control = _active(layers[0].mlp.gate), _active(layers[0].loop_router_control)
+        assert control.slope_down.out_features == (8 if index == START else 16)
+        before = []
+        for p, message in enumerate(messages):
+            left, right = (_route_in_frame(layer, flat, p, message) for layer in layers)
+            for actual, expected in zip(left, right, strict=True):
+                _assert_bytes(actual, expected)
+            # The gate and slope each cast their own input; their gradients meet at the run dtype.
+            want = F.linear(flat.float(), gate.weight)
+            delta = F.linear(
+                F.linear(F.rms_norm(flat.float(), (HIDDEN,), eps=control.eps), control.slope_down.weight),
+                control.slope_up[p],
+            )
+            if p and control.message_down is not None:
+                normed = F.rms_norm(message.float(), (HIDDEN,), eps=control.eps)
+                delta = delta + F.linear(F.linear(normed, control.message_down.weight), control.message_up.weight)
+            torch.testing.assert_close(left[0], want + delta, rtol=1e-6, atol=1e-7)
+            assert not torch.equal(left[0], want)
+            native_grad = torch.autograd.grad(left[0].sum(), flat)[0]
+            grouped_grad = torch.autograd.grad(right[0].sum(), flat)[0]
+            _assert_bytes(grouped_grad, native_grad)
+            expected_grad = torch.autograd.grad((want + delta).sum(), flat)[0]
+            torch.testing.assert_close(native_grad, expected_grad)
+            before.append(left[0].detach())
+        for layer in layers:
+            with torch.no_grad():
+                _active(layer.loop_router_control).slope_up[1].add_(0.2)
+            for p, message in enumerate(messages):
+                after = _route_in_frame(layer, flat, p, message)[0]
+                if p == 1:
+                    assert not torch.equal(after, before[p])
+                else:
+                    _assert_bytes(after, before[p])
+
+
+@pytest.mark.parametrize("arm", BLAP_ARMS)
+@pytest.mark.parametrize("backend", ("native", "grouped"))
+@pytest.mark.parametrize("checkpointing", (False, True))
+def test_blap_two_step_gradients_in_one_decoder_pass(arm, backend, checkpointing, monkeypatch):
+    base = _tiny()
+    _prepare_backend(base, backend, monkeypatch)
+    _install(base, arm)
+    model = _wrap(base, arm).eval()
+    layer = _layers(base)[READOUT_LAYERS[0]]
+    inputs = []
+
+    def capture_pass(_module, args, kwargs):
+        if _visit_offset(args, kwargs) == OFFSETS[1]:
+            inputs.append((args, kwargs))
+
+    with ExitStack() as stack, torch.no_grad():
+        stack.callback(layer.register_forward_pre_hook(capture_pass, with_kwargs=True).remove)
+        model(input_ids=_ids(), use_cache=False)
+    [(args, kwargs)] = inputs
+    model.train()
+    if checkpointing:
+        enable_scoped_gradient_checkpointing(model, gradient_checkpointing_kwargs={"use_reentrant": True})
+    control = _active(layer.loop_router_control)
+    optimizer = torch.optim.SGD(control.parameters(), lr=0.01)
+    calls = []
+
+    def record_pass(_module, _args, kwargs, _out):
+        calls.append((kwargs["pass_idx"], torch.is_grad_enabled()))
+
+    with ExitStack() as stack:
+        stack.callback(control.register_forward_hook(record_pass, with_kwargs=True).remove)
+        for step in (1, 2):
+            optimizer.zero_grad(set_to_none=True)
+            calls.clear()
+            layer(*args, **kwargs).square().mean().backward()
+            assert calls == ([(1, False), (1, True)] if checkpointing else [(1, True)])
+            assert torch.count_nonzero(control.slope_up.grad, dim=(1, 2)).ne(0).tolist() == [False, True, False]
+            assert bool(torch.count_nonzero(control.slope_down.weight.grad)) is (step == 2)
+            optimizer.step()
+            assert torch.count_nonzero(control.slope_up[[0, 2]]) == 0
+
+
 def test_decoder_readout_uses_the_actual_fourth_message_without_detaching():
     base = _tiny()
     _install(base, "D")
@@ -578,7 +759,7 @@ def test_message_readout_keeps_fp32_arithmetic_under_autocast():
         expected = control(logits, 1, flat)
         assert not torch.equal(expected, logits)
         with torch.autocast("cpu", dtype=torch.bfloat16):
-            _assert_bytes(control(logits, 1, flat), expected)
+            _assert_bytes(control(logits, pass_idx=1, messages=flat), expected)
             with loop_frame(layer._inkling_loop_owner, 1, flat, control):
                 with pytest.raises(ValueError, match="fp32"):
                     layer.mlp.gate(flat)
@@ -628,7 +809,8 @@ def test_attention_uses_one_pass_bank():
     assert all(param.grad is not None and torch.count_nonzero(param.grad) > 0 for param in core_banks)
 
 
-def test_release_geometry_with_no_allocated_weights():
+@pytest.mark.parametrize(("mode", "parameter_count"), [("blap", 344_064), ("blap_message_readout", 421_888)])
+def test_release_geometry_and_fp32_control_parameters(mode, parameter_count):
     with torch.device("meta"):
         model = tiny_family_model(
             TINY_MOE_FAMILIES["inkling2_loop_text"],
@@ -650,18 +832,33 @@ def test_release_geometry_with_no_allocated_weights():
     assert (
         len(design.message_readout_layers) * design.readout_rank * (design.hidden_size + design.num_experts) == 77824
     )
+    blap = resolve_inkling2_loop_design(model, router_mode=mode, blap_late_rank=16)
+    assert blap.blap_layers == tuple(range(6, 18))
+    assert blap.blap_late_layers == (14, 15, 16, 17)
+    assert blap.message_readout_layers == ((14, 15, 16, 17) if mode == "blap_message_readout" else ())
+    assert blap.blap_rank == 8 and blap.blap_late_rank == 16
+    # Only the gates need storage to install the controls; the release-sized experts stay on meta.
+    for layer in _layers(model):
+        layer.mlp.gate.to_empty(device="cpu")
+    apply_inkling2_loop_routing(model, blap)
+    controls = [module for module in model.modules() if isinstance(module, LoopRouterControl)]
+    parameters = [parameter for control in controls for parameter in control.parameters()]
+    assert {parameter.dtype for parameter in parameters} == {torch.float32}
+    assert sum(parameter.numel() for parameter in parameters) == parameter_count
 
 
 def _perturb(model):
     generator = torch.Generator().manual_seed(23)
     with torch.no_grad():
         for name, param in model.named_parameters():
-            if param.requires_grad and any(term in name for term in ("pass_bias", "message_up", ".lora_B.")):
+            if param.requires_grad and any(
+                term in name for term in ("pass_bias", "message_up", "slope_up", ".lora_B.")
+            ):
                 param.normal_(std=0.04, generator=generator)
 
 
 def _fingerprint(tensor):
-    return tensor.detach().contiguous().numpy().tobytes()
+    return tensor.detach().contiguous().view(torch.uint8).numpy().tobytes()
 
 
 @contextmanager
@@ -683,8 +880,9 @@ def _replay_observers(base):
             def record_message(_module, args, _out, *, index=index):
                 messages[index] = args[1]
 
-            def record_control(_module, args, logits, *, index=index):
-                baseline, p, message = args
+            def record_control(_module, args, kwargs, logits, *, index=index):
+                (baseline,) = args
+                p, message = kwargs["pass_idx"], kwargs["messages"]
                 offset, bank = offsets.pop(index), banks.pop(index)
                 assert offset == OFFSETS[p]
                 assert bank == p
@@ -698,6 +896,7 @@ def _replay_observers(base):
                     p,
                     bank,
                     _fingerprint(baseline),
+                    _fingerprint(kwargs["router_input"]),
                     _fingerprint(message) if message is not None else None,
                     _fingerprint(logits - baseline),
                 )
@@ -714,7 +913,9 @@ def _replay_observers(base):
                     ).remove
                 )
             stack.callback(layer.mlp_message_gate.register_forward_hook(record_message).remove)
-            stack.callback(_active(layer.loop_router_control).register_forward_hook(record_control).remove)
+            stack.callback(
+                _active(layer.loop_router_control).register_forward_hook(record_control, with_kwargs=True).remove
+            )
             if isinstance(layer.mlp, EPInkling2LoopMoELayer):
 
                 def record_grouped(args, result, *, index=index):
@@ -733,11 +934,12 @@ def _replay_observers(base):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_reentrant_replay_gradients(backend, monkeypatch):
+@pytest.mark.parametrize("arm", ("D", *BLAP_ARMS))
+def test_reentrant_replay_gradients(arm, backend, monkeypatch):
     base = _tiny()
     _prepare_backend(base, backend, monkeypatch)
-    _install(base, "D")
-    eager = _wrap(base, "D").train()
+    _install(base, arm)
+    eager = _wrap(base, arm).train()
     _perturb(eager)
     checkpointed = copy.deepcopy(eager).train()
     enable_scoped_gradient_checkpointing(checkpointed, gradient_checkpointing_kwargs={"use_reentrant": True})
@@ -766,6 +968,8 @@ def test_reentrant_replay_gradients(backend, monkeypatch):
         if not param.requires_grad:
             assert param.grad is None and replayed.grad is None
         else:
+            if name.endswith((".slope_down.weight", ".slope_up")):
+                assert param.grad is not None and torch.count_nonzero(param.grad) > 0, name
             assert (param.grad is None) == (replayed.grad is None), name
             if param.grad is not None:
                 torch.testing.assert_close(param.grad, replayed.grad, rtol=1e-5, atol=1e-7, msg=name)
@@ -849,6 +1053,20 @@ def test_loop_adapter_refuses_unreplayed_top_k_before_loading(source, pristine_c
         assert training.model_init_kwargs == override
 
 
+def test_model_setup_installs_configured_blap_ranks(pristine_checkpoint, monkeypatch, tmp_path):
+    model = _model_arguments("E_blap_m2")
+    model.model_name_or_path = str(pristine_checkpoint)
+    model.blap_rank, model.blap_late_rank, model.blap_late_layers = 3, 5, [START + 1]
+    base = _tiny()
+    monkeypatch.setattr(model_setup, "load_distributed_model", Mock(return_value=(base, "tokenizer")))
+    parallelism = make_parallelism_config(world_size=1, gpus_per_node=1, use_grouped_gemm=False)
+    context = ScriptContext(parallelism, 0, None, model.model_name_or_path, object)
+    training = SFTConfig(output_dir=str(tmp_path), use_cpu=True, bf16=False, use_liger_kernel=False)
+    script = SFTScriptArguments(dataset="unused", assistant_message_template="<a>")
+    loaded, _ = model_setup.load_model_and_tokenizer(context, training, model, script)
+    assert [layer.loop_router_control.slope_down.out_features for layer in _layers(loaded)[START:END]] == [3, 5, 3, 3]
+
+
 @pytest.mark.parametrize("parallelism", [None, SimpleNamespace()], ids=["no-config", "missing-control-lr"])
 def test_stock_load_accepts_missing_control_lr_and_forwards_overrides(parallelism, monkeypatch):
     context = ScriptContext(parallelism, 0, "checkpoint-1", "checkpoint-1", object)
@@ -919,6 +1137,14 @@ def _read_generation(model, *, use_cache=True):
         output_scores=True,
         output_logits=True,
     )
+
+
+def _assert_cached_generation(model, expected):
+    actual = _read_generation(model)
+    _assert_bytes(actual.sequences, expected.sequences)
+    for name in ("scores", "logits"):
+        for got, want in zip(getattr(actual, name), getattr(expected, name), strict=True):
+            _assert_bytes(got, want)
 
 
 def _strict_reload(base, path, arm="D"):
@@ -1052,6 +1278,194 @@ def test_adapter_roundtrip_and_generate(pristine_checkpoint, backend, monkeypatc
             _assert_bytes(actual, want)
 
 
+def _v1_manifest_bytes(directory, pristine, arm, *, grouped, eps):
+    mode, tied, untied, readout = ARMS[arm]
+    fields = {
+        "schema": 1,
+        "halo_implementation": "halo-inkling2-loop-routing-v1",
+        "model_type": "inkling2_loop",
+        "router_mode": mode,
+        "tied_pass_control": tied,
+        "untied_loop_attn_lora": untied,
+        "message_readout_layers": list(readout or ()),
+        "readout_rank": 8 if readout else None,
+        "core_start": START,
+        "core_end": END,
+        "num_passes": PASSES,
+        "cache_offsets": list(OFFSETS),
+        "hidden_size": HIDDEN,
+        "num_experts": EXPERTS,
+        "rms_norm_eps": eps,
+        "base_model": str(pristine),
+        "base_revision": None,
+        "fixture_identity": local_loop_base_identity(str(pristine)),
+        "use_grouped_gemm": grouped,
+        "attn_implementation": "eager",
+        "dtype": "float32",
+        "adapter_config_sha256": _digest(directory / ADAPTER_CONFIG_FILE),
+        "adapter_weights_sha256": _digest(directory / ADAPTER_SAFETENSORS_FILE),
+    }
+    return (json.dumps(fields, indent=2, sort_keys=True) + "\n").encode()
+
+
+@pytest.mark.parametrize("backend", ("native", "grouped-reference"))
+def test_blap_roundtrip_and_resident_arm_switches(pristine_checkpoint, backend, monkeypatch, tmp_path):
+    grouped = backend != "native"
+    if grouped:
+        monkeypatch.setattr(F, "grouped_mm", _reference_grouped_mm)
+        monkeypatch.setattr(ep_config, "supports_grouped_mm", lambda: True)
+    load_options = {
+        "device": "cpu",
+        "dtype": torch.float32,
+        "attn_implementation": "eager",
+        "use_grouped_gemm": grouped,
+    }
+    resident, _ = load_pristine_base(
+        pristine_checkpoint, local_loop_base_identity(str(pristine_checkpoint)), **load_options
+    )
+    pristine = _read_generation(resident)
+    pristine_state = {name: tensor.detach().clone() for name, tensor in resident.state_dict().items()}
+    expected, specs = {}, {}
+    parallelism = make_parallelism_config(world_size=1, gpus_per_node=1, use_grouped_gemm=grouped)
+    for arm in (*BLAP_ARMS, "B", "D", "B_untied", "C", "C_untied"):
+        directory = tmp_path / arm
+        base = _load_base(pristine_checkpoint, backend, monkeypatch)
+        _install(base, arm)
+        model = _wrap(base, arm).eval()
+        _perturb(model)
+        expected[arm] = _read_generation(model)
+        assert not torch.equal(expected[arm].logits[0], pristine.logits[0])
+        save_peft_adapters(save_context(model, parallelism, has_ep_layers=grouped), str(directory))
+        manifest_path = directory / LOOP_ROUTING_MANIFEST_FILE
+        specs[arm] = spec = read_loop_adapter(directory)
+        if arm in BLAP_ARMS:
+            assert spec.manifest["schema"] == 2
+            assert spec.manifest["halo_implementation"] == "halo-inkling2-loop-routing-v2"
+            assert spec.manifest["blap_layers"] == list(range(START, END))
+            assert spec.manifest["blap_rank"] == 8 and spec.manifest["blap_late_rank"] == 16
+            assert spec.manifest["blap_late_layers"] == list(READOUT_LAYERS)
+            assert spec.manifest["message_readout_layers"] == (list(READOUT_LAYERS) if arm == "E_blap_m2" else [])
+        elif arm == "B":
+            assert not manifest_path.exists()
+        else:
+            assert manifest_path.read_bytes() == _v1_manifest_bytes(
+                directory,
+                pristine_checkpoint,
+                arm,
+                grouped=grouped,
+                eps=backbone_with_layers(base).config.rms_norm_eps,
+            )
+        standalone, _ = load_loop_adapter(directory, **load_options)
+        saved, restored = live_adapter_tensors(model), live_adapter_tensors(standalone)
+        assert restored.keys() == saved.keys()
+        for name, tensor in restored.items():
+            _assert_bytes(tensor, saved[name])
+        _assert_cached_generation(standalone, expected[arm])
+        with standalone.disable_adapter():
+            _assert_cached_generation(standalone, pristine)
+        del base, model, standalone
+
+    first = None
+    for arm in ("E_blap_m2", "B", "base", "D", "invalid", "E_blap"):
+        if arm == "invalid":
+            # Fail during restore, after PEFT has wrapped the private view.
+            failed = shutil.copytree(specs["E_blap_m2"].path, tmp_path / arm)
+            weights = failed / ADAPTER_SAFETENSORS_FILE
+            tensors = load_file(weights)
+            key = next(key for key in tensors if key.endswith(".lora_B.weight"))
+            tensors[key] = tensors[key][1:].contiguous()
+            save_file(tensors, weights)
+            manifest_path = failed / LOOP_ROUTING_MANIFEST_FILE
+            manifest = json.loads(manifest_path.read_text())
+            manifest["adapter_weights_sha256"] = _digest(weights)
+            manifest_path.write_text(json.dumps(manifest))
+            bad_spec = read_loop_adapter(failed)
+            rng = torch.get_rng_state()
+            with pytest.raises(ValueError, match="shape"):
+                load_adapter_view(resident, bad_spec, dtype=torch.float32, use_grouped_gemm=grouped)
+            _assert_bytes(torch.get_rng_state(), rng)
+            _assert_cached_generation(first, expected["E_blap_m2"])
+        elif arm != "base":
+            view = load_adapter_view(resident, specs[arm], dtype=torch.float32, use_grouped_gemm=grouped)
+            _assert_cached_generation(view, expected[arm])
+            with view.disable_adapter():
+                _assert_cached_generation(view, pristine)
+            if first is None:
+                first = view
+            else:
+                first_storage = {p.data_ptr() for p in live_adapter_tensors(first).values()}
+                assert first_storage.isdisjoint(p.data_ptr() for p in live_adapter_tensors(view).values())
+        _assert_cached_generation(resident, pristine)
+        assert resident.state_dict().keys() == pristine_state.keys()
+        for name, tensor in resident.state_dict().items():
+            _assert_bytes(tensor, pristine_state[name])
+    _assert_cached_generation(first, expected["E_blap_m2"])
+
+
+def test_v2_manifest_rejects_mismatched_fields_and_payload(pristine_checkpoint, monkeypatch, tmp_path, subtests):
+    directory = tmp_path / "adapter"
+    base = _load_base(pristine_checkpoint, "native", monkeypatch)
+    _install(base, "E_blap_m2")
+    model = _wrap(base, "E_blap_m2")
+    save_peft_adapters(save_context(model), str(directory))
+    manifest_path = directory / LOOP_ROUTING_MANIFEST_FILE
+    manifest = read_loop_routing_manifest(str(directory))
+    cached = read_loop_adapter(directory)
+    for key in ("blap_rank", "blap_late_rank", "blap_layers", "blap_late_layers"):
+        with subtests.test(missing=key):
+            manifest_path.write_text(json.dumps({k: v for k, v in manifest.items() if k != key}))
+            with pytest.raises(ValueError, match="schema"):
+                read_loop_routing_manifest(str(directory))
+    for fields, pattern in (
+        ({"schema": 3}, "schema"),
+        ({"schema": 1}, "schema"),
+        ({"halo_implementation": "halo-inkling2-loop-routing-v1"}, "schema"),
+        ({"router_mode": "message_readout"}, "router/attention design"),
+        ({"router_mode": "blap"}, "message readout"),
+        ({"blap_layers": [START, END - 1]}, "blap_layers"),
+        ({"blap_rank": True}, "blap_rank"),
+        ({"blap_late_rank": 0}, "blap_late_rank"),
+        ({"blap_late_layers": list(reversed(READOUT_LAYERS))}, "blap_late_layers"),
+        ({"blap_late_layers": [START]}, "shape"),
+        ({"blap_late_rank": 8}, "shape"),
+        ({"tied_pass_control": True}, "shape"),
+        ({"adapter_config_sha256": "0" * 64}, "SHA-256 mismatch"),
+        ({"adapter_weights_sha256": "0" * 64}, "SHA-256 mismatch"),
+    ):
+        with subtests.test(fields=fields):
+            manifest_path.write_text(json.dumps({**manifest, **fields}))
+            with pytest.raises(ValueError, match=pattern):
+                read_loop_routing_manifest(str(directory))
+
+    manifest_path.write_text(json.dumps(manifest))
+    cached.manifest["blap_rank"] = 2**40
+    resident, _ = load_pristine_base(
+        pristine_checkpoint,
+        local_loop_base_identity(str(pristine_checkpoint)),
+        device="cpu",
+        dtype=torch.float32,
+        attn_implementation="eager",
+        use_grouped_gemm=False,
+    )
+    monkeypatch.setattr(
+        "competition.broadsheet.loop_adapter.apply_inkling2_loop_routing",
+        Mock(side_effect=AssertionError("installed controls before checking saved ranks")),
+    )
+    with pytest.raises(ValueError, match="differs from the verified checkpoint"):
+        load_adapter_view(resident, cached, dtype=torch.float32, use_grouped_gemm=False)
+    manifest_path.write_text(json.dumps(cached.manifest))
+    with pytest.raises(ValueError, match="slope.*shape"):
+        read_loop_adapter(directory)
+    with pytest.raises(ValueError, match="slope.*shape"):
+        load_adapter_view(resident, cached, dtype=torch.float32, use_grouped_gemm=False)
+    with pytest.raises(ValueError, match="slope.*shape"):
+        restore_adapters(str(directory), model, is_cp_mode=False)
+    with pytest.raises(ValueError, match="shape"):
+        load_loop_adapter(
+            directory, device="cpu", dtype=torch.float32, attn_implementation="eager", use_grouped_gemm=False
+        )
+
+
 def test_strict_restore_refuses_corrupt_adapters_before_copying(pristine_checkpoint, monkeypatch, tmp_path, subtests):
     source = tmp_path / "adapter"
     _train_and_save(pristine_checkpoint, source, "native", monkeypatch)
@@ -1150,11 +1564,12 @@ def test_legacy_adapter_initialization_checks_base_and_revision(pristine_checkpo
             restore_adapters(str(directory), fresh, is_cp_mode=False, weights_only=True)
 
 
+@pytest.mark.parametrize("arm", ("D", "E_blap_m2"))
 @pytest.mark.parametrize("bf16_optimizer", [False, True], ids=["stock-adamw", "adamw-bf16"])
-def test_optimizer_control_lr_and_same_round_resume(bf16_optimizer, tmp_path):
+def test_optimizer_control_lr_and_same_round_resume(arm, bf16_optimizer, tmp_path):
     base = _tiny()
-    _install(base, "D")
-    model = _wrap(base, "D")
+    _install(base, arm)
+    model = _wrap(base, arm)
     args = TrainingArguments(
         output_dir=str(tmp_path),
         use_cpu=True,
@@ -1164,7 +1579,7 @@ def test_optimizer_control_lr_and_same_round_resume(bf16_optimizer, tmp_path):
         weight_decay=0.02,
         report_to="none",
     )
-    decay_names = {name for name, _ in model.named_parameters() if not name.endswith(".pass_bias")}
+    decay_names = {name for name, _ in model.named_parameters() if not name.endswith((".pass_bias", ".slope_up"))}
     trainable = {name: param for name, param in model.named_parameters() if param.requires_grad}
 
     def build(policy, control_lr):
@@ -1248,7 +1663,7 @@ def test_optimizer_control_lr_and_same_round_resume(bf16_optimizer, tmp_path):
             _assert_bytes(param, trainable[name])
 
 
-def _offline_trainer(base, output_dir, tokenizer, parallelism, *, bf16=False):
+def _offline_trainer(base, output_dir, tokenizer, parallelism, *, bf16=False, arm="D"):
     dataset = Dataset.from_dict(
         {
             "prompt": ["question question"],
@@ -1258,7 +1673,7 @@ def _offline_trainer(base, output_dir, tokenizer, parallelism, *, bf16=False):
     )
     return OfflineGRPOTrainer(
         model=base,
-        peft_config=build_peft_config(base, _model_arguments("D")),
+        peft_config=build_peft_config(base, _model_arguments(arm)),
         args=OfflineGRPOConfig(
             output_dir=str(output_dir),
             kl_beta=0.1,
@@ -1369,13 +1784,14 @@ def test_legacy_mini_peft_gates_follow_fp32_master_casts():
     assert all(gate.original_module.weight.dtype == torch.float32 for gate in gates)
 
 
+@pytest.mark.parametrize("arm", ("D", "E_blap_m2"))
 @pytest.mark.parametrize("backend", ["native", "grouped-reference"])
-def test_trainer_preserves_control_dtype(pristine_checkpoint, backend, monkeypatch, tmp_path):
+def test_trainer_preserves_control_dtype(pristine_checkpoint, backend, arm, monkeypatch, tmp_path):
     tokenizer = word_level_tokenizer(("question", "yes", "no"))
     base = _load_base(pristine_checkpoint, backend, monkeypatch, dtype=torch.bfloat16)
     pristine_gates = [layer.mlp.gate.weight.detach().clone() for layer in _layers(base)]
     assert {gate.dtype for gate in pristine_gates} == {torch.bfloat16}
-    _install(base, "D")
+    _install(base, arm)
     parallelism = make_parallelism_config(
         world_size=1, gpus_per_node=1, use_grouped_gemm=backend != "native", bf16_optimizer=False
     )
@@ -1391,7 +1807,7 @@ def test_trainer_preserves_control_dtype(pristine_checkpoint, backend, monkeypat
     ids = _ids()[0].tolist()
     trainer = DistributedSFTTrainer(
         model=base,
-        peft_config=build_peft_config(base, _model_arguments("D")),
+        peft_config=build_peft_config(base, _model_arguments(arm)),
         args=args,
         train_dataset=Dataset.from_dict({"input_ids": [ids], "labels": [ids]}),
         processing_class=tokenizer,
@@ -1402,8 +1818,8 @@ def test_trainer_preserves_control_dtype(pristine_checkpoint, backend, monkeypat
     directory = tmp_path / "sft-adapter"
     save_peft_adapters(save_context(trainer.model, parallelism, has_ep_layers=backend != "native"), str(directory))
     offline = _load_base(pristine_checkpoint, backend, monkeypatch, dtype=torch.bfloat16)
-    _install(offline, "D")
-    round_trainer = _offline_trainer(offline, tmp_path / "offline", tokenizer, parallelism, bf16=True)
+    _install(offline, arm)
+    round_trainer = _offline_trainer(offline, tmp_path / "offline", tokenizer, parallelism, bf16=True, arm=arm)
     assert restore_adapters(str(directory), round_trainer.model, is_cp_mode=False, weights_only=True)
     _assert_live_dtypes(round_trainer.model, pristine_gates)
     tokenizer.pad_token = "yes"
@@ -1432,12 +1848,18 @@ def test_recipe_inputs(tmp_path, subtests):
     sources = set()
     for name in (*ARMS, "smoke"):
         with subtests.test(name):
-            filename = str(root / f"inkling2-{name}.yaml")
-            script, training, model, parallel = parser.parse_dict(parser.load_values([filename, *cpu_flags]))
+            template = "B" if name == "B_untied" else name
+            flags = [*cpu_flags, "--untied_loop_attn_lora=true"] if name == "B_untied" else cpu_flags
+            filename = str(root / f"inkling2-{template}.yaml")
+            script, training, model, parallel = parser.parse_dict(parser.load_values([filename, *flags]))
             expected = ARMS["D" if name == "smoke" else name][:3]
             assert (model.inkling2_loop_router, model.tied_pass_control, model.untied_loop_attn_lora) == expected
-            assert model.message_readout_layers == ([14, 15, 16, 17] if expected[0] == "message_readout" else None)
-            assert parallel.loop_router_control_lr == (None if name == "B" else 1e-5)
+            readout = [14, 15, 16, 17] if expected[0] in ("message_readout", "blap_message_readout") else None
+            assert model.message_readout_layers == readout
+            assert (model.blap_rank, model.blap_late_rank, model.blap_late_layers) == (
+                (8, 16, [14, 15, 16, 17]) if name in BLAP_ARMS else (None, None, None)
+            )
+            assert parallel.loop_router_control_lr == (None if template == "B" else 1e-5)
             assert script.assistant_message_template == "<|message_model|>"
             assert script.train_on_completions_only and training.packing
             assert script.test_size is None and not training.padding_free

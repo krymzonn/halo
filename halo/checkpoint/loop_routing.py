@@ -14,18 +14,28 @@ from typing import get_args
 
 import torch
 from huggingface_hub.utils import validate_repo_id
+from safetensors import safe_open
 
 from halo.checkpoint.adapters import find_adapter_weight_file, read_adapter_config, read_adapter_keys
 from halo.checkpoint.atomic import staged_file
 from halo.checkpoint.format import ADAPTER_CONFIG_FILE, ADAPTER_SAFETENSORS_FILE
 from halo.checkpoint.weights_source import weights_read_at, weights_read_from
-from halo.models.families.inkling2_loop_routing import READOUT_RANK, LoopRouterMode, get_inkling2_loop_design
+from halo.models.families.inkling2_loop_routing import (
+    BLAP_MODES,
+    MESSAGE_READOUT_MODES,
+    READOUT_RANK,
+    LoopRouterMode,
+    get_inkling2_loop_design,
+)
 from halo.models.introspection.config_access import text_config
 from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS, INKLING2_LOOP
 
 LOOP_ROUTING_MANIFEST_FILE = "router_design.json"
 _SCHEMA = 1
 _IMPLEMENTATION = "halo-inkling2-loop-routing-v1"
+_BLAP_SCHEMA = 2
+_BLAP_IMPLEMENTATION = "halo-inkling2-loop-routing-v2"
+_BLAP_FIELDS = frozenset({"blap_layers", "blap_rank", "blap_late_layers", "blap_late_rank"})
 _RUN_ATTR = "_inkling_loop_checkpoint_run"
 _HUB_COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -134,8 +144,19 @@ def _live_manifest_fields(base_model) -> dict:
     if run is None:
         raise ValueError("Inkling 2 loop adapter requires stamp_loop_routing_run after loading the base.")
     name, revision, fixture = _base_identity(base_model)
+    fields = asdict(design)
+    if design.router_mode in BLAP_MODES:
+        schema, implementation = _BLAP_SCHEMA, _BLAP_IMPLEMENTATION
+        fields["blap_layers"] = list(design.blap_layers)
+        fields["blap_late_layers"] = list(design.blap_late_layers)
+    else:
+        schema, implementation = _SCHEMA, _IMPLEMENTATION
+        for key in _BLAP_FIELDS:
+            del fields[key]
     return {
-        **asdict(design),
+        "schema": schema,
+        "halo_implementation": implementation,
+        **fields,
         "message_readout_layers": list(design.message_readout_layers),
         "cache_offsets": list(design.cache_offsets),
         "readout_rank": design.readout_rank,
@@ -149,13 +170,13 @@ def _live_manifest_fields(base_model) -> dict:
 
 
 def _validate_manifest_fields(manifest: dict, where: Path) -> None:
-    if (
-        not isinstance(manifest, dict)
-        or manifest.keys() != _MANIFEST_FIELDS
-        or type(manifest["schema"]) is not int
-        or manifest["schema"] != _SCHEMA
-        or manifest["halo_implementation"] != _IMPLEMENTATION
-    ):
+    schema = manifest.get("schema") if isinstance(manifest, dict) else None
+    if type(schema) is not int or schema not in (_SCHEMA, _BLAP_SCHEMA):
+        raise ValueError(f"{where} does not describe a supported Inkling 2 loop adapter schema/implementation.")
+    blap = schema == _BLAP_SCHEMA
+    expected_fields = _MANIFEST_FIELDS | _BLAP_FIELDS if blap else _MANIFEST_FIELDS
+    implementation = _BLAP_IMPLEMENTATION if blap else _IMPLEMENTATION
+    if manifest.keys() != expected_fields or manifest["halo_implementation"] != implementation:
         raise ValueError(f"{where} does not describe a supported Inkling 2 loop adapter schema/implementation.")
     for fields, kind in ((_STRING_FIELDS, str), (_INT_FIELDS, int), (_BOOL_FIELDS, bool), (_DIGEST_FIELDS, str)):
         for field in fields:
@@ -175,7 +196,11 @@ def _validate_manifest_fields(manifest: dict, where: Path) -> None:
         raise ValueError(f"{where} must record either a Hub commit or a nonempty local fixture identity.")
 
     mode, tied, untied = (manifest[key] for key in ("router_mode", "tied_pass_control", "untied_loop_attn_lora"))
-    if mode not in get_args(LoopRouterMode) or (mode == "off" and (tied or not untied)):
+    if (
+        mode not in get_args(LoopRouterMode)
+        or (mode == "off" and (tied or not untied))
+        or blap != (mode in BLAP_MODES)
+    ):
         raise ValueError(f"Invalid installed router/attention design in {where}.")
     start, end, passes, hidden, experts = (manifest[key] for key in _INT_FIELDS)
     offsets = manifest["cache_offsets"]
@@ -197,10 +222,30 @@ def _validate_manifest_fields(manifest: dict, where: Path) -> None:
         not isinstance(layers, list)
         or any(type(layer) is not int or not start <= layer < end for layer in layers)
         or layers != sorted(set(layers))
-        or (mode == "message_readout" and (not layers or type(rank) is not int or rank != READOUT_RANK))
-        or (mode != "message_readout" and (layers or rank is not None))
+        or (mode in MESSAGE_READOUT_MODES and (not layers or type(rank) is not int or rank != READOUT_RANK))
+        or (mode not in MESSAGE_READOUT_MODES and (layers or rank is not None))
     ):
         raise ValueError(f"Invalid physical message readout layers or rank in {where}.")
+
+    if blap:
+        core = manifest["blap_layers"]
+        late = manifest["blap_late_layers"]
+        if (
+            not isinstance(core, list)
+            or len(core) != end - start
+            or any(type(layer) is not int or layer != index for index, layer in enumerate(core, start))
+        ):
+            raise ValueError(f"Invalid blap_layers in {where}: expected the complete physical core.")
+        if (
+            not isinstance(late, list)
+            or not late
+            or any(type(layer) is not int or not start <= layer < end for layer in late)
+            or late != sorted(set(late))
+        ):
+            raise ValueError(f"Invalid blap_late_layers in {where}: expected distinct sorted core indices.")
+        for field in ("blap_rank", "blap_late_rank"):
+            if type(manifest[field]) is not int or manifest[field] <= 0:
+                raise ValueError(f"Invalid {field} in {where}: expected a positive integer.")
 
 
 def _adapter_digest(path: str | Path) -> str:
@@ -215,8 +260,48 @@ def _safetensors_path(adapter_dir: str) -> str:
     return path
 
 
-def _verify_manifest_config(manifest: dict, config: Mapping, keys: Iterable[str], where: Path) -> None:
-    """Check the PEFT identity and that the design's two feature markers agree with the artifact."""
+def _verify_control_payload(manifest: dict, keys: tuple[str, ...], path: str) -> None:
+    """Verify the physical layers, ranks and precision against the saved tensor headers before building controls."""
+    hidden, experts = manifest["hidden_size"], manifest["num_experts"]
+    rows = 1 if manifest["tied_pass_control"] else manifest["num_passes"]
+    expected = {}
+    for key in keys:
+        gate = re.search(r"\.layers\.(\d+)\.mlp\.gate\.weight$", key)
+        if gate is None:
+            continue
+        index = int(gate[1])
+        if not manifest["core_start"] <= index < manifest["core_end"] or manifest["router_mode"] == "off":
+            continue
+        prefix = key.removesuffix("mlp.gate.weight") + "loop_router_control."
+        if manifest["schema"] == _BLAP_SCHEMA:
+            rank = manifest["blap_late_rank"] if index in manifest["blap_late_layers"] else manifest["blap_rank"]
+            expected[prefix + "slope_down.weight"] = (rank, hidden)
+            expected[prefix + "slope_up"] = (rows, experts, rank)
+        else:
+            expected[prefix + "pass_bias"] = (rows, experts)
+        if index in manifest["message_readout_layers"]:
+            expected[prefix + "message_down.weight"] = (manifest["readout_rank"], hidden)
+            expected[prefix + "message_up.weight"] = (experts, manifest["readout_rank"])
+    actual = {key for key in keys if is_loop_control_key(key)}
+    if actual != expected.keys():
+        raise ValueError(
+            f"{path} disagrees with the saved router_mode or message_readout_layers: "
+            f"missing {sorted(expected.keys() - actual)}, unexpected {sorted(actual - expected.keys())}."
+        )
+    with safe_open(path, framework="pt") as handle:
+        for key, shape in expected.items():
+            header = handle.get_slice(key)
+            if tuple(header.get_shape()) != shape or header.get_dtype() != "F32":
+                raise ValueError(
+                    f"{key} in {path} has shape {header.get_shape()} and dtype {header.get_dtype()}; "
+                    f"the saved router design requires shape {shape} and dtype F32."
+                )
+
+
+def _verify_manifest_config(
+    manifest: dict, config: Mapping, keys: Iterable[str], where: Path, weight_path: str
+) -> None:
+    """Check the PEFT identity and the saved gate and control layout."""
     if (
         config.get("peft_type") != "LORA"
         or config.get("base_model_name_or_path") != manifest["base_model"]
@@ -230,11 +315,7 @@ def _verify_manifest_config(manifest: dict, config: Mapping, keys: Iterable[str]
     if isinstance(targets, list):
         # PEFT minimizes a list of module paths to suffixes (e.g. "by_pass.0").
         # Resolve those against the actual attention leaves, not arbitrary by_pass modules.
-        leaves = {
-            key.rsplit(".lora_", 1)[0]
-            for key in keys
-            if ".lora_" in key and _loop_markers({}, (key,))[1]
-        }
+        leaves = {key.rsplit(".lora_", 1)[0] for key in keys if ".lora_" in key and _loop_markers({}, (key,))[1]}
         if leaves:
             config_attention = all(any(f".{leaf}".endswith(f".{target}") for target in targets) for leaf in leaves)
     if (config_control, config_attention) != markers or _loop_markers({}, keys) != markers:
@@ -251,20 +332,20 @@ def _verify_manifest_config(manifest: dict, config: Mapping, keys: Iterable[str]
         or any(index >= depth for index, _ in gates)
     ):
         raise ValueError(f"{where} requires the saved mlp.gate weight and correction bias at every decoder layer.")
+    _verify_control_payload(manifest, keys, weight_path)
 
 
 def write_loop_routing_manifest(adapter_dir: str, base_model) -> None:
     """Publish the live installed design and hashes of the closed PEFT files."""
     where = Path(adapter_dir) / LOOP_ROUTING_MANIFEST_FILE
+    path = _safetensors_path(adapter_dir)
     manifest = {
-        "schema": _SCHEMA,
-        "halo_implementation": _IMPLEMENTATION,
         **_live_manifest_fields(base_model),
         "adapter_config_sha256": _adapter_digest(where.with_name(ADAPTER_CONFIG_FILE)),
-        "adapter_weights_sha256": _adapter_digest(_safetensors_path(adapter_dir)),
+        "adapter_weights_sha256": _adapter_digest(path),
     }
     _validate_manifest_fields(manifest, where)
-    _verify_manifest_config(manifest, read_adapter_config(adapter_dir), read_adapter_keys(adapter_dir), where)
+    _verify_manifest_config(manifest, read_adapter_config(adapter_dir), read_adapter_keys(adapter_dir), where, path)
     with staged_file(where.parent, where.name) as staged, staged.open("w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2, sort_keys=True, allow_nan=False)
         handle.write("\n")
@@ -291,7 +372,7 @@ def read_loop_routing_manifest(
     for field, filename in zip(_DIGEST_FIELDS, (where.with_name(ADAPTER_CONFIG_FILE), path), strict=True):
         if manifest[field] != _adapter_digest(filename):
             raise ValueError(f"{where} has a SHA-256 mismatch for {filename}. Use the complete adapter directory.")
-    _verify_manifest_config(manifest, config, adapter_keys, where)
+    _verify_manifest_config(manifest, config, adapter_keys, where, path)
     return manifest
 
 
@@ -305,9 +386,10 @@ def verify_loop_adapter_base(adapter_dir: str, base_model, manifest: dict | None
         )
     if manifest is not None:
         differing = [
-            f"{field}: saved {manifest[field]!r}, live {value!r}"
+            f"{field}: saved {manifest.get(field)!r}, live {value!r}"
             for field, value in _live_manifest_fields(base_model).items()
-            if not (field == "base_model" and manifest["fixture_identity"] is not None) and manifest[field] != value
+            if not (field == "base_model" and manifest["fixture_identity"] is not None)
+            and manifest.get(field) != value
         ]
         if differing:
             raise ValueError(f"Loop routing design mismatch at {adapter_dir} ({'; '.join(differing)}).")

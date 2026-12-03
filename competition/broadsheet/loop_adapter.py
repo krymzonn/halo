@@ -54,6 +54,8 @@ from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS, INKLING2_LO
 from halo.models.peft_targets import lora_target_paths
 from halo.runtime.ranks import get_local_rank, launcher_global_world_size
 
+_CPU_GEMV_ALIGNMENT = 64
+
 
 @dataclass(frozen=True)
 class LoopAdapterSpec:
@@ -230,6 +232,9 @@ def _load_adapter(model, spec, *, dtype, use_grouped_gemm, pristine=None):
             router_mode=manifest["router_mode"],
             tied_pass_control=manifest["tied_pass_control"],
             message_readout_layers=manifest["message_readout_layers"] or None,
+            blap_rank=manifest.get("blap_rank"),
+            blap_late_rank=manifest.get("blap_late_rank"),
+            blap_late_layers=manifest.get("blap_late_layers"),
             untied_loop_attn_lora=manifest["untied_loop_attn_lora"],
         )
         apply_inkling2_loop_routing(model, design)
@@ -241,7 +246,9 @@ def _load_adapter(model, spec, *, dtype, use_grouped_gemm, pristine=None):
     model = get_peft_model(model, config, autocast_adapter_dtype=False)
     verify_inkling2_loop_peft_wrap(model)
     if pristine is not None:
-        shared_storage = {p.untyped_storage().data_ptr() for p in pristine.parameters()}
+        shared_storage = {
+            tensor.untyped_storage().data_ptr() for tensor in (*pristine.parameters(), *pristine.buffers())
+        }
         for key, tensor in live_adapter_tensors(model).items():
             if tensor.untyped_storage().data_ptr() in shared_storage:
                 raise ValueError(f"Restoring {key} would overwrite the resident base")
@@ -255,6 +262,10 @@ def _load_adapter(model, spec, *, dtype, use_grouped_gemm, pristine=None):
 
 def load_adapter_view(base, spec, *, dtype, use_grouped_gemm):
     """Restore one unmerged inference view with private adapter tensors over the pristine base's storage."""
+    verified = read_loop_adapter(spec.path)
+    if verified != spec:
+        raise ValueError(f"Resident adapter spec differs from the verified checkpoint at {spec.path}")
+    spec = verified
     if (
         getattr(base, "_broadsheet_base_options", None) != (dtype, spec.text_only)
         or weights_read_from(base) != spec.base_name
@@ -266,18 +277,32 @@ def load_adapter_view(base, spec, *, dtype, use_grouped_gemm):
     verify_inkling2_loop_expert_backend(base, use_grouped_gemm=use_grouped_gemm)
     # PEFT keeps the original router for disable_adapter(). Copy it along with every
     # buffer; seed the other weights before deepcopy so it never duplicates the expert banks.
-    gate_params = {id(p) for layer in decoder_layers(backbone_with_layers(base)) for p in layer.mlp.gate.parameters()}
+    gates = [layer.mlp.gate for layer in decoder_layers(backbone_with_layers(base))]
+    gate_params = {id(p) for gate in gates for p in gate.parameters()}
     aliases = {
         id(p): torch.nn.Parameter(p.detach(), requires_grad=False)
         for p in base.parameters()
         if id(p) not in gate_params
     }
+    for gate in gates:
+        weight = gate.weight
+        if weight.device.type == "cpu" and weight.is_contiguous():
+            # Single-token CPU GEMV can round differently when the copied weight has a different alignment.
+            padding = _CPU_GEMV_ALIGNMENT // weight.element_size() - 1
+            storage = weight.new_empty(weight.numel() + padding)
+            offset = (weight.data_ptr() - storage.data_ptr()) % _CPU_GEMV_ALIGNMENT // weight.element_size()
+            copied = storage.narrow(0, offset, weight.numel()).view_as(weight).copy_(weight.detach())
+            aliases[id(weight)] = torch.nn.Parameter(copied, requires_grad=False)
     model = copy.deepcopy(base, aliases)
     if use_grouped_gemm:
         for layer in decoder_layers(backbone_with_layers(model)):
             if layer.mlp._fused_glu_mul.__self__ is not layer.mlp.act_fn:
                 raise ValueError("The copied grouped expert activation is not bound to its own layer")
-    return _load_adapter(model, spec, dtype=dtype, use_grouped_gemm=use_grouped_gemm, pristine=base)
+    # PEFT initializes adapter weights before restore. Loading (or rejecting) a view
+    # must not advance the sampler of another policy sharing this process.
+    device = next(base.parameters()).device
+    with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
+        return _load_adapter(model, spec, dtype=dtype, use_grouped_gemm=use_grouped_gemm, pristine=base)
 
 
 def load_loop_adapter(adapter_dir, *, device, dtype, attn_implementation, use_grouped_gemm):

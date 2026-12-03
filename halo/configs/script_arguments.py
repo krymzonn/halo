@@ -19,7 +19,7 @@ from halo.config_validation import (
 from halo.configs.parser import is_null_string
 from halo.env import torch_trace_dir
 from halo.model_loading.tokenizer_backend import TokenizerBackend
-from halo.models.families.inkling2_loop_routing import LoopRouterMode, validate_message_readout_layers
+from halo.models.families.inkling2_loop_routing import LoopRouterMode, validate_loop_router_options
 from halo.models.moe.balancing import BalancingMode
 
 _DEFAULT_PROJECT = "default-project"
@@ -115,16 +115,26 @@ class ModelArguments(ModelConfig):
     inkling2_loop_router: LoopRouterMode = field(
         default="off",
         metadata={
-            "help": "Inkling-2-Mini LoRA only: train a per-pass router bias ('pass_bias') or that bias plus a "
-            "rank-8 readout of the previous pass's MLP message ('message_readout'). 'off' keeps the stock router."
+            "help": "Inkling-2-Mini LoRA only: train a per-pass router bias ('pass_bias') or low-rank slope ('blap'). "
+            "'message_readout' and 'blap_message_readout' also project the previous pass's MLP message "
+            "into the router logits. 'off' keeps the stock router."
         },
     )
     tied_pass_control: bool = field(
-        default=False, metadata={"help": "Share one router bias row across all Inkling-2-Mini passes."}
+        default=False, metadata={"help": "Share one router bias row or slope up projection across all passes."}
     )
     message_readout_layers: list[int] | None = field(
         default=None,
-        metadata={"help": "Physical decoder-layer indices for message_readout. Unset uses the last four loop layers."},
+        metadata={"help": "Physical decoder-layer indices for message readout. Unset uses the last four loop layers."},
+    )
+    blap_rank: int | None = field(
+        default=None, metadata={"help": "Router slope rank. Unset uses rank 8 in BLAP modes."}
+    )
+    blap_late_rank: int | None = field(
+        default=None, metadata={"help": "Router slope rank on blap_late_layers. Unset uses blap_rank."}
+    )
+    blap_late_layers: list[int] | None = field(
+        default=None, metadata={"help": "Physical indices for blap_late_rank. Unset uses the last four loop layers."}
     )
     untied_loop_attn_lora: bool = field(
         default=False,
@@ -163,12 +173,14 @@ class ModelArguments(ModelConfig):
                 "Inkling-2-Mini loop adapters require attention LoRA; leave lora_target_parameters unset."
             )
         if self.tied_pass_control and mode == "off":
-            raise ValueError("tied_pass_control requires inkling2_loop_router: pass_bias or message_readout.")
-        layers = self.message_readout_layers
-        if layers is not None:
-            if mode != "message_readout":
-                raise ValueError("message_readout_layers requires inkling2_loop_router: message_readout.")
-            validate_message_readout_layers(layers)
+            raise ValueError("tied_pass_control requires an enabled inkling2_loop_router.")
+        validate_loop_router_options(
+            mode,
+            message_readout_layers=self.message_readout_layers,
+            blap_rank=self.blap_rank,
+            blap_late_rank=self.blap_late_rank,
+            blap_late_layers=self.blap_late_layers,
+        )
 
 
 @dataclass

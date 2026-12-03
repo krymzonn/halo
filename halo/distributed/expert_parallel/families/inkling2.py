@@ -48,7 +48,7 @@ class EPInkling2LoopMoELayer(EPInkling2MoELayer):
     FAMILY = INKLING2_LOOP
 
     def _router_logits(self, flat: torch.Tensor) -> torch.Tensor:
-        return condition_loop_logits(self.gate, super()._router_logits(flat))
+        return condition_loop_logits(self.gate, super()._router_logits(flat), router_input=self._router_input(flat))
 
 
 def verify_inkling2_loop_expert_backend(model: nn.Module, *, use_grouped_gemm: bool) -> None:

@@ -457,6 +457,9 @@ def load_model_and_tokenizer(
             router_mode=model_config.inkling2_loop_router,
             tied_pass_control=model_config.tied_pass_control,
             message_readout_layers=model_config.message_readout_layers,
+            blap_rank=model_config.blap_rank,
+            blap_late_rank=model_config.blap_late_rank,
+            blap_late_layers=model_config.blap_late_layers,
             untied_loop_attn_lora=model_config.untied_loop_attn_lora,
         )
         grouped_gemm = context.parallelism_config.use_grouped_gemm

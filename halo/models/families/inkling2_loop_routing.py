@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Literal, get_args
 
 import torch
+import torch.nn.functional as F
 from torch import nn
 from transformers.models.inkling2_loop.modeling_inkling2_loop import (
     Inkling2LoopFullLoopDecoderLayer,
@@ -21,7 +22,9 @@ from halo.models.introspection.module_tree import backbone_with_layers, decoder_
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS, INKLING2_LOOP
 
-LoopRouterMode = Literal["off", "pass_bias", "message_readout"]
+LoopRouterMode = Literal["off", "pass_bias", "message_readout", "blap", "blap_message_readout"]
+BLAP_MODES = ("blap", "blap_message_readout")
+MESSAGE_READOUT_MODES = ("message_readout", "blap_message_readout")
 READOUT_RANK = 8
 
 
@@ -39,26 +42,60 @@ class Inkling2LoopDesign:
     hidden_size: int
     num_experts: int
     rms_norm_eps: float
+    blap_layers: tuple[int, ...] = ()
+    blap_rank: int | None = None
+    blap_late_layers: tuple[int, ...] = ()
+    blap_late_rank: int | None = None
 
     @property
     def readout_rank(self) -> int | None:
-        return READOUT_RANK if self.router_mode == "message_readout" else None
+        return READOUT_RANK if self.router_mode in MESSAGE_READOUT_MODES else None
 
 
 def get_inkling2_loop_design(model: nn.Module) -> Inkling2LoopDesign | None:
     return getattr(base_transformers_model(model), "_inkling_loop_design", None)
 
 
-def validate_message_readout_layers(layers: Sequence[int]) -> tuple[int, ...]:
-    """Require distinct nonnegative physical indices and return them in canonical order."""
+def _validate_layer_indices(field: str, layers: Sequence[int]) -> tuple[int, ...]:
     if (
         not isinstance(layers, Sequence)
         or not layers
         or any(type(index) is not int or index < 0 for index in layers)
         or len(set(layers)) != len(layers)
     ):
-        raise ValueError("message_readout_layers must be a nonempty sequence of distinct nonnegative integers")
+        raise ValueError(f"{field} must be a nonempty sequence of distinct nonnegative integers")
     return tuple(sorted(layers))
+
+
+def validate_message_readout_layers(layers: Sequence[int]) -> tuple[int, ...]:
+    """Require distinct nonnegative physical indices and return them in ascending order."""
+    return _validate_layer_indices("message_readout_layers", layers)
+
+
+def validate_loop_router_options(
+    router_mode: LoopRouterMode,
+    *,
+    message_readout_layers: Sequence[int] | None,
+    blap_rank: int | None,
+    blap_late_rank: int | None,
+    blap_late_layers: Sequence[int] | None,
+) -> tuple[tuple[int, ...] | None, tuple[int, ...] | None]:
+    """Validate mode-specific options and return supplied layer indices in ascending order."""
+    if message_readout_layers is not None:
+        if router_mode not in MESSAGE_READOUT_MODES:
+            raise ValueError(
+                "message_readout_layers requires inkling2_loop_router: message_readout or blap_message_readout"
+            )
+        message_readout_layers = validate_message_readout_layers(message_readout_layers)
+    if any(value is not None for value in (blap_rank, blap_late_rank, blap_late_layers)):
+        if router_mode not in BLAP_MODES:
+            raise ValueError("blap_* options require inkling2_loop_router: blap or blap_message_readout")
+        for field, rank in (("blap_rank", blap_rank), ("blap_late_rank", blap_late_rank)):
+            if rank is not None and (type(rank) is not int or rank <= 0):
+                raise ValueError(f"{field} must be a positive integer")
+        if blap_late_layers is not None:
+            blap_late_layers = _validate_layer_indices("blap_late_layers", blap_late_layers)
+    return message_readout_layers, blap_late_layers
 
 
 def resolve_inkling2_loop_design(
@@ -67,6 +104,9 @@ def resolve_inkling2_loop_design(
     router_mode: LoopRouterMode = "off",
     tied_pass_control: bool = False,
     message_readout_layers: Sequence[int] | None = None,
+    blap_rank: int | None = None,
+    blap_late_rank: int | None = None,
+    blap_late_layers: Sequence[int] | None = None,
     untied_loop_attn_lora: bool = False,
 ) -> Inkling2LoopDesign | None:
     """Resolve the experiment against the loaded text stack; return None for the off design."""
@@ -74,8 +114,13 @@ def resolve_inkling2_loop_design(
         raise ValueError(f"Unknown inkling2_loop_router: {router_mode!r}")
     if type(tied_pass_control) is not bool or type(untied_loop_attn_lora) is not bool:
         raise ValueError("tied_pass_control and untied_loop_attn_lora must be booleans")
-    if router_mode != "message_readout" and message_readout_layers is not None:
-        raise ValueError("message_readout_layers requires inkling2_loop_router='message_readout'")
+    readout_layers, late_layers = validate_loop_router_options(
+        router_mode,
+        message_readout_layers=message_readout_layers,
+        blap_rank=blap_rank,
+        blap_late_rank=blap_late_rank,
+        blap_late_layers=blap_late_layers,
+    )
     if router_mode == "off":
         if tied_pass_control:
             raise ValueError("tied_pass_control requires an enabled Inkling-2-Mini loop router")
@@ -96,21 +141,24 @@ def resolve_inkling2_loop_design(
     if not 0 < eps < math.inf:
         raise ValueError("Inkling-2-Mini loop experiments require a positive finite rms_norm_eps")
 
-    readout_layers: tuple[int, ...] = ()
-    if router_mode == "message_readout":
-        readout_layers = (
-            tuple(range(max(start, end - 4), end))
-            if message_readout_layers is None
-            else validate_message_readout_layers(message_readout_layers)
-        )
-        if any(not start <= index < end for index in readout_layers):
-            raise ValueError(f"message_readout_layers must name distinct physical layer indices in [{start}, {end})")
+    last_four = tuple(range(max(start, end - 4), end))
+    if router_mode in MESSAGE_READOUT_MODES and readout_layers is None:
+        readout_layers = last_four
+    blap_layers = ()
+    if router_mode in BLAP_MODES:
+        blap_layers = tuple(range(start, end))
+        blap_rank = blap_rank or 8
+        blap_late_rank = blap_late_rank or blap_rank
+        late_layers = late_layers or last_four
+    for field, indices in (("message_readout_layers", readout_layers), ("blap_late_layers", late_layers)):
+        if indices is not None and any(not start <= index < end for index in indices):
+            raise ValueError(f"{field} must name distinct physical layer indices in [{start}, {end})")
 
     return Inkling2LoopDesign(
         model_type=config.model_type,
         router_mode=router_mode,
         tied_pass_control=tied_pass_control,
-        message_readout_layers=readout_layers,
+        message_readout_layers=readout_layers or (),
         untied_loop_attn_lora=untied_loop_attn_lora,
         core_start=start,
         core_end=end,
@@ -119,6 +167,10 @@ def resolve_inkling2_loop_design(
         hidden_size=text.hidden_size,
         num_experts=text.n_routed_experts,
         rms_norm_eps=eps,
+        blap_layers=blap_layers,
+        blap_rank=blap_rank,
+        blap_late_layers=late_layers or (),
+        blap_late_rank=blap_late_rank,
     )
 
 
@@ -154,13 +206,24 @@ def add_loop_delta(logits: torch.Tensor, delta: torch.Tensor) -> torch.Tensor:
 
 
 class LoopRouterControl(nn.Module):
-    def __init__(self, design: Inkling2LoopDesign, *, device: torch.device, read_message: bool):
+    def __init__(
+        self, design: Inkling2LoopDesign, *, device: torch.device, read_message: bool, layer_rank: int | None = None
+    ):
         super().__init__()
         rows = 1 if design.tied_pass_control else design.num_passes
-        self.pass_bias = nn.Parameter(torch.zeros(rows, design.num_experts, device=device, dtype=torch.float32))
         self.tied = design.tied_pass_control
         self.hidden_size = design.hidden_size
+        self.num_experts = design.num_experts
         self.eps = design.rms_norm_eps
+        self.pass_bias = None
+        if design.router_mode in ("pass_bias", "message_readout"):
+            self.pass_bias = nn.Parameter(torch.zeros(rows, self.num_experts, device=device, dtype=torch.float32))
+        self.slope_down = self.slope_up = None
+        if layer_rank is not None:
+            self.slope_down = nn.Linear(self.hidden_size, layer_rank, bias=False, device=device, dtype=torch.float32)
+            self.slope_up = nn.Parameter(
+                torch.zeros(rows, self.num_experts, layer_rank, device=device, dtype=torch.float32)
+            )
         self.message_down = self.message_up = None
         if read_message:
             self.message_down = nn.Linear(
@@ -172,22 +235,38 @@ class LoopRouterControl(nn.Module):
             nn.init.kaiming_uniform_(self.message_down.weight, a=math.sqrt(5))
             nn.init.zeros_(self.message_up.weight)
 
-    def forward(self, logits: torch.Tensor, p: int, mlp_message: torch.Tensor | None) -> torch.Tensor:
-        delta = self.pass_bias[0 if self.tied else p]
-        if logits.ndim != 2 or logits.shape[-1] != delta.shape[-1]:
+    def forward(
+        self,
+        logits: torch.Tensor,
+        pass_idx: int,
+        messages: torch.Tensor | None,
+        *,
+        router_input: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        if logits.ndim != 2 or logits.shape[-1] != self.num_experts:
             raise ValueError("Inkling loop router logits must have shape [tokens, experts]")
-        if logits.dtype != torch.float32 or delta.dtype != torch.float32 or logits.device != delta.device:
-            raise ValueError("Inkling loop router conditioning requires fp32 base logits and control on one device")
-        if p > 0 and self.message_down is not None:
-            if mlp_message is None:
-                raise ValueError("Inkling loop message readout requires the previous pass's MLP message")
-            with torch.autocast(logits.device.type, enabled=False):
-                message = mlp_message.reshape(-1, self.hidden_size).float()
+        row = 0 if self.tied else pass_idx
+        with torch.autocast(logits.device.type, enabled=False):
+            if self.slope_down is not None:
+                if router_input is None or router_input.shape != (logits.shape[0], self.hidden_size):
+                    raise ValueError("Inkling BLAP requires router_input with shape [tokens, hidden_size]")
+                delta = F.linear(self.slope_down(self._normalize(router_input)), self.slope_up[row])
+            else:
+                delta = self.pass_bias[row]
+                if delta.dtype != torch.float32 or delta.device != logits.device:
+                    raise ValueError("Inkling loop router conditioning requires fp32 control on the logits device")
+            if pass_idx > 0 and self.message_down is not None:
+                if messages is None:
+                    raise ValueError("Inkling loop message readout requires the previous pass's MLP message")
+                message = messages.reshape(-1, self.hidden_size)
                 if message.shape[0] != logits.shape[0]:
                     raise ValueError("Inkling loop MLP message and router logits have different token counts")
-                message = message * torch.rsqrt(message.square().mean(-1, keepdim=True) + self.eps)
-                delta = delta + self.message_up(self.message_down(message))
+                delta = delta + self.message_up(self.message_down(self._normalize(message)))
         return add_loop_delta(logits, delta)
+
+    def _normalize(self, inputs: torch.Tensor) -> torch.Tensor:
+        inputs = inputs.float()
+        return inputs * torch.rsqrt(inputs.square().mean(-1, keepdim=True) + self.eps)
 
 
 @dataclass(frozen=True)
@@ -218,13 +297,17 @@ def _require_frame(owner_key: int) -> LoopFrame:
     return frame
 
 
-def condition_loop_logits(gate: nn.Module, logits: torch.Tensor) -> torch.Tensor:
+def condition_loop_logits(
+    gate: nn.Module, logits: torch.Tensor, router_input: torch.Tensor | None = None
+) -> torch.Tensor:
     """Apply the active decoder's control only to a gate tagged for that decoder."""
     owner_key = getattr(gate, "_inkling_loop_owner", None)
     if owner_key is None:
         return logits
     frame = _require_frame(owner_key)
-    return logits if frame.control is None else frame.control(logits, frame.p, frame.mlp_message)
+    if frame.control is None:
+        return logits
+    return frame.control(logits, pass_idx=frame.p, messages=frame.mlp_message, router_input=router_input)
 
 
 class LoopPassLinear(nn.Module):
@@ -273,6 +356,9 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
         router_mode=design.router_mode,
         tied_pass_control=design.tied_pass_control,
         message_readout_layers=design.message_readout_layers or None,
+        blap_rank=design.blap_rank,
+        blap_late_rank=design.blap_late_rank,
+        blap_late_layers=design.blap_late_layers or None,
         untied_loop_attn_lora=design.untied_loop_attn_lora,
     )
     if design != resolved:
@@ -312,8 +398,12 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
             layer._inkling_loop_owner = gate._inkling_loop_owner = owner
             layer._inkling_loop_offsets = design.cache_offsets
             if design.router_mode != "off":
+                rank = design.blap_late_rank if index in design.blap_late_layers else design.blap_rank
                 layer.loop_router_control = LoopRouterControl(
-                    design, device=gate.weight.device, read_message=index in design.message_readout_layers
+                    design,
+                    device=gate.weight.device,
+                    read_message=index in design.message_readout_layers,
+                    layer_rank=rank,
                 )
             for projection, linear in projections:
                 linear.requires_grad_(False)

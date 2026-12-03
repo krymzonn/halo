@@ -182,9 +182,16 @@ the adapter loader rebuilds the base from its checkpoint config. See
 `pass_bias` adds an fp32 bias to the router logits of each core layer before sigmoid and top-k.
 `tied_pass_control` shares one bias row across the three passes of a layer. `message_readout` adds a
 rank-8 projection of the RMS-normalized fourth loop message on selected core layers. Passes 1 and 2
-share this projection; pass 0 uses only the bias. The bias and the readout's up projection start at
-zero. Include `mlp.gate` in `lora_modules_to_save` for loop adapters. Include `loop_router_control`
-only when either router mode is enabled.
+share this projection; pass 0 uses only the bias.
+
+`blap` projects the RMS-normalized input to the router through a bias-free down projection shared
+across passes and an up projection for each pass. It runs in fp32 on every core layer.
+`blap_message_readout` adds the same message readout on selected layers and later passes. In these
+two modes `tied_pass_control` shares the up projection across passes.
+
+The bias and all control up projections start at zero, preserving the base routing at step 0.
+Include `mlp.gate` in `lora_modules_to_save` for loop adapters and `loop_router_control` for any
+enabled router mode.
 
 With `untied_loop_attn_lora`, each core pass selects its own LoRA factors for the text q/k/v, relative
 bias and output linears over the same frozen projection weights. Target the five logical `.linear`

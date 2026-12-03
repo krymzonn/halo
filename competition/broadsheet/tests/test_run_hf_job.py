@@ -50,6 +50,8 @@ def dry_run(argv, capsys):
         ("C_tied", "C_tied", "pass_bias", False, True),
         ("C_untied", "C_untied", "pass_bias", True, False),
         ("D_untied", "D", "message_readout", True, False),
+        ("E_blap", "E_blap", "blap", True, False),
+        ("E_blap_m2", "E_blap_m2", "blap_message_readout", True, False),
     ],
 )
 def test_sft_epoch_recipes(mounts, tmp_path, capsys, arm, template, mode, untied, tied):
@@ -61,8 +63,13 @@ def test_sft_epoch_recipes(mounts, tmp_path, capsys, arm, template, mode, untied
     assert recipe["tied_pass_control"] is tied
     for key in ("lora_modules_to_save", "max_length", "packing", "gradient_accumulation_steps", "lora_target_modules"):
         assert recipe[key] == stock[key]
-    if arm == "D_untied":
+    if arm in ("D_untied", "E_blap_m2"):
         assert recipe["message_readout_layers"] == [14, 15, 16, 17]
+    if arm in ("E_blap", "E_blap_m2"):
+        assert recipe["learning_rate"] == recipe["loop_router_control_lr"] == 1e-5
+        assert recipe["lora_modules_to_save"] == ["mlp.gate", "loop_router_control"]
+        assert (recipe["blap_rank"], recipe["blap_late_rank"], recipe["blap_late_layers"]) == (8, 16, [14, 15, 16, 17])
+        assert ("message_readout_layers" in recipe) is (arm == "E_blap_m2")
     if arm == "B_untied":
         assert recipe["lora_modules_to_save"] == ["mlp.gate"]
     assert recipe["dataset"] == str(tmp_path / "work/sft")
@@ -85,13 +92,14 @@ def test_sft_epoch_recipes(mounts, tmp_path, capsys, arm, template, mode, untied
     assert not (tmp_path / "store").exists()
 
 
-def test_step_limited_sft(mounts, capsys):
+@pytest.mark.parametrize("arm", ["B", "E_blap", "E_blap_m2"])
+def test_step_limited_sft(arm, mounts, capsys):
     recipe, commands = dry_run(
         [
             "sft",
             *mounts,
             "--arm",
-            "B",
+            arm,
             "--max-steps",
             "2",
             "--epochs",
@@ -112,6 +120,7 @@ def test_step_limited_sft(mounts, capsys):
     assert recipe["num_train_epochs"] == 5
     assert recipe["lr_scheduler_type"] == "cosine"
     assert recipe["learning_rate"] == 0.0002
+    assert recipe.get("loop_router_control_lr") == (None if arm == "B" else 0.0002)
     assert recipe["data_seed"] == recipe["seed"] == 8
     assert recipe.get("warmup_ratio", recipe.get("warmup_steps")) == 0.15
     assert {"--max_steps=2", "--save_steps=2", "--eval_steps=2"} <= set(commands[-1])
@@ -261,9 +270,12 @@ def test_offline_dry_run_uses_archived_parent_design(tmp_path, mounts, capsys):
     (parent / "router_design.json").write_text(
         json.dumps(
             {
+                "schema": 1,
+                "halo_implementation": "halo-inkling2-loop-routing-v1",
                 "router_mode": "message_readout",
                 "untied_loop_attn_lora": True,
                 "tied_pass_control": False,
+                "message_readout_layers": [12, 17],
             }
         )
     )
@@ -273,9 +285,89 @@ def test_offline_dry_run_uses_archived_parent_design(tmp_path, mounts, capsys):
         tar.add(parent, arcname="checkpoint-133")
     command = ["offline", *mounts, "--arm", str(archive), "--scored", str(tmp_path / "store/rewards.jsonl")]
     recipe, _ = dry_run([*command, "--candidate", "round1"], capsys)
-    assert recipe["untied_loop_attn_lora"] and recipe["message_readout_layers"] == [14, 15, 16, 17]
+    assert recipe["untied_loop_attn_lora"] and recipe["message_readout_layers"] == [12, 17]
+    assert not any(key.startswith("blap_") for key in recipe)
     with pytest.raises(ValueError, match="disjoint"):
         worker.main([*command, "--candidate", "parent", "--dry-run"])
+
+
+def test_offline_rejects_unverified_parent_before_recipe(tmp_path, mounts, monkeypatch):
+    source = tmp_path / "checkpoint"
+    source.mkdir()
+    (source / "adapter_config.json").write_text("{}")
+    (source / "router_design.json").write_text('{"blap_rank": 1000000000}')
+
+    def reject(source_dir):
+        assert Path(source_dir) == tmp_path / "work/parent"
+        assert (Path(source_dir) / "router_design.json").is_file()
+        raise ValueError("BLAP rank disagrees with adapter header")
+
+    monkeypatch.setitem(
+        sys.modules, "halo.checkpoint.loop_routing", SimpleNamespace(read_loop_routing_manifest=reject)
+    )
+    monkeypatch.setattr(
+        worker, "import_module", lambda _: SimpleNamespace(__file__=str(Path.cwd() / "halo/__init__.py"))
+    )
+    monkeypatch.setattr(training, "_recipe", lambda *a, **kw: pytest.fail("built recipe from unverified parent"))
+    args = ["offline", *mounts, "--arm", str(source), "--scored", str(tmp_path / "scored"), "--candidate", "round1"]
+    with pytest.raises(ValueError, match="BLAP rank disagrees with adapter header"):
+        worker.main(args)
+
+
+@pytest.mark.parametrize(("arm", "mode"), [("E_blap", "blap"), ("E_blap_m2", "blap_message_readout")])
+def test_offline_blap_recipe_uses_named_defaults_or_archived_ranks(arm, mode, mounts, tmp_path, capsys):
+    command = [
+        "offline",
+        *mounts,
+        "--candidate",
+        "round1",
+        "--scored",
+        str(tmp_path / "scored.jsonl"),
+    ]
+    recipe, commands = dry_run([*command, "--arm", arm], capsys)
+    assert recipe["learning_rate"] == recipe["loop_router_control_lr"] == 5e-6
+    assert (recipe["blap_rank"], recipe["blap_late_rank"], recipe["blap_late_layers"]) == (8, 16, [14, 15, 16, 17])
+    assert recipe["inkling2_loop_router"] == mode and recipe["untied_loop_attn_lora"]
+    assert recipe.get("message_readout_layers") == ([14, 15, 16, 17] if arm == "E_blap_m2" else None)
+    assert commands[0][1].endswith("scripts/training/grpo/offline.py")
+    assert f"--initial_adapter_dir={tmp_path}/work/parent" in commands[0]
+    assert not (tmp_path / "work").exists()
+
+    parent = tmp_path / "checkpoint"
+    parent.mkdir()
+    (parent / "adapter_config.json").write_text("{}")
+    (parent / "router_design.json").write_text(
+        json.dumps(
+            {
+                "schema": 2,
+                "halo_implementation": "halo-inkling2-loop-routing-v2",
+                "router_mode": mode,
+                "untied_loop_attn_lora": True,
+                "tied_pass_control": False,
+                "blap_layers": list(range(6, 18)),
+                "blap_rank": 4,
+                "blap_late_rank": 12,
+                "blap_late_layers": [15, 17],
+                "message_readout_layers": [16] if arm == "E_blap_m2" else [],
+            }
+        )
+    )
+    archive = tmp_path / "parent.tar"
+    with tarfile.open(archive, "w") as tar:
+        tar.add(parent, arcname="checkpoint-133")
+    archived = [*command, "--arm", str(archive)]
+    recipe, _ = dry_run(archived, capsys)
+    assert (recipe["blap_rank"], recipe["blap_late_rank"], recipe["blap_late_layers"]) == (4, 12, [15, 17])
+    assert "blap_layers" not in recipe
+    assert recipe.get("message_readout_layers") == ([16] if arm == "E_blap_m2" else None)
+    bundle = tmp_path / "store/runs/experiment/sft" / arm
+    artifacts.publish_files(bundle, {"checkpoint.tar": archive}, {})
+    named_recipe, _ = dry_run([*command, "--arm", arm], capsys)
+    assert named_recipe == recipe
+    config = tmp_path / "offline.yaml"
+    config.write_text("blap_late_rank: 16\n")
+    with pytest.raises(ValueError, match="blap_late_rank disagrees with parent recipe"):
+        worker.main([*archived, "--config", str(config), "--dry-run"])
 
 
 def test_eval_assignments_and_seeds(mounts):
