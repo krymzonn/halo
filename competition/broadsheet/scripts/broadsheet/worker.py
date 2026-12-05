@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import ctypes as ct
-from dataclasses import dataclass
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import resource
@@ -16,6 +12,10 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from PIL import Image
@@ -134,7 +134,7 @@ def _restrict(abi, paths, network):
         resource.setrlimit(limit, (soft, hard))
 
 
-def _font_list(override):
+def _font_list(override, *, additional_families=()):
     home = Path.home()
     xdg = Path(os.environ.get("XDG_DATA_HOME", str(home / ".local/share")))
     roots = ([Path(x).expanduser() for x in override] if override else
@@ -153,7 +153,8 @@ def _font_list(override):
             continue
         for path in sorted(root.rglob("*")):
             if path.suffix.lower() in {".ttf", ".otf", ".ttc", ".otc"} and path.is_file():
-                if override or pattern.match(path.stem.replace(" ", "")):
+                name = path.stem.replace(" ", "")
+                if override or pattern.match(name) or name.lower().startswith(additional_families):
                     found.setdefault(path.name, path)
     return found
 
@@ -243,6 +244,8 @@ def _is_rootless_userns() -> bool:
 class Worker:
     """One serial worker; use process (not thread) parallelism if batching."""
 
+    tool_names = ("typst", "pdfinfo", "pdftotext", "pdftohtml")
+
     def __init__(self, stage: Path):
         if platform.system() != "Linux":
             raise InfraError("grading requires Linux Landlock and seccomp")
@@ -259,7 +262,7 @@ class Worker:
         if self.abi < 3:
             raise InfraError("Landlock ABI >=3 required")
         self.bins = {}
-        for name in ("typst", "pdfinfo", "pdftotext", "pdftohtml"):
+        for name in self.tool_names:
             path = shutil.which(name)
             if not path:
                 raise InfraError(f"missing tool: {name}")
@@ -292,10 +295,8 @@ class Worker:
                 try:
                     rc = process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    try:
+                    with suppress(ProcessLookupError):
                         os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
                     process.wait()
                     raise
                 if any(file.tell() >= OUTPUT_LIMIT for file in (stdout, stderr)):
@@ -325,8 +326,8 @@ class Worker:
     def font_args(self):
         return ["--ignore-system-fonts", "--font-path", str(self.fonts)]
 
-    def preflight(self, override):
-        files = _font_list(override)
+    def stage_fonts(self, override, *, additional_families=()):
+        files = _font_list(override, additional_families=additional_families)
         font_hash = sha256()
         for filename, source in files.items():
             if source.stat().st_size > 50 << 20:
@@ -334,6 +335,10 @@ class Worker:
             data = source.read_bytes()
             (self.fonts / filename).write_bytes(data)
             font_hash.update(filename.encode() + b"\0" + sha256(data).digest())
+        return font_hash.hexdigest()
+
+    def preflight(self, override):
+        font_digest = self.stage_fonts(override)
         work = self.stage / "probe"
         work.mkdir()
         cp = self.run("typst", ["--version"], work)
@@ -353,7 +358,7 @@ class Worker:
                 raise InfraError(f"cannot identify {tool} version")
             versions[tool] = match[1].decode()
         self.toolchain = {"typst": version, **versions, "pillow": Image.__version__,
-                          "external_fonts_sha256": font_hash.hexdigest()}
+                           "external_fonts_sha256": font_digest}
 
     def render(self, text: str, figures) -> Render:
         with tempfile.TemporaryDirectory(dir=self.stage, prefix="render-") as directory:
@@ -411,9 +416,7 @@ class Worker:
 
 @contextmanager
 def make_worker(override=None):
-    preferred = Path("/tmp/opencode")
-    directory = preferred if preferred.is_dir() and os.access(preferred, os.W_OK) else None
-    with tempfile.TemporaryDirectory(dir=directory, prefix="broadsheet-") as directory:
+    with tempfile.TemporaryDirectory(prefix="broadsheet-") as directory:
         worker = Worker(Path(directory))
         worker.preflight(override)
         yield worker

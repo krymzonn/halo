@@ -1,0 +1,105 @@
+# Tersheet prompt v0.3.5
+
+Steps:
+1. Distill to kospec as intermediate representation
+2. Compose valid typst
+
+
+## 1a Distill
+
+* Choose one central claim → state it in the notes and develop it in the body
+  + Keep comparisons, steps and exceptions
+    = that explain the claim
+  + Preserve exact values, units, identifiers and qualifiers
+* Notice various logical relationships across source information
+  ? Pick 1 key relationship for a graphic if clearer than a table, list, or prose
+    * Available graphic forms:
+      * `bar`: comparable quantities
+      * `curve`: change along a numeric axis
+      * `flow`: dependency or information processing
+      * `timeline`: event order
+      * `regime`: chart behavior across ranges
+    * Caption what to notice
+* Aim for 1 kospec token per 4–8 source tokens
+  = Not counting JSON
+  * lossy compression
+  - Cut repetition, nonessential details, and fluff
+
+## 1b kospec
+
+Markdown-like notes
+  + for humans and LLMs thinking together
+  ! The bullet carries meaning
+    * vague enough
+      + needs in-context interpretation
+    ! some aren't bullet characters of CommonMark
+  = minimal dialect sometimes called `kospecore`
+
+### Bullets
+```
+* next / step / this point
++ yes-pole: pro, then, also
+- no-pole: con, else, problem
+! weight up
+= weight down / quieter / aside
+[ example / instance
+] but / exception
+? open / optional
+```
+
+* Write telegraphic bullets (≤20 words)
+  * nest mechanisms, numbers and exceptions
+    = under the claim they qualify
+
+
+## 2a Compose
+
+```typst
+#import "tersheet.typ": *
+#show: sheet.with(title: [...], subtitle: [...], right: [...])
+```
+
+! Must fit 1 A4 page — cut content, never add `#set`/`#show` overrides
+* Fact-rich source → aim to fill 75–90% of the printable two-column area
+  + Text, tables and figures all count
+  ? Sparse column → add a missing comparison, mechanism or exception that supports the thesis
+  ] Leave whitespace when the source offers no more useful evidence
+* One printed line each: `title` = short subject; `subtitle` = angle or mechanism
+* Required `right:` starts level with `subtitle`; document body fills left
+  = `left-share:` ratio `50%`–`64%` (default `57%`)
+  ? `bottom: [...]` spans full width below both columns
+? `meta: "DOMAIN | SCOPE"` — 2 plain-text slots, 1 line fitting right column (auto-uppercased)
+  [ `"GRID POSTMORTEM | US–CANADA"`; `"MONETARY HISTORY | 1944–1976"`
+  - No markup, single year, day/month date, or 3rd slot (numeric scope must be ascending `YYYY–YYYY`)
+  = Event dates → subtitle or timeline; provenance → `#note[...]`
+* Body: `#sec[Heading]` + `-` lists
+  + Depth 2–3 for related branches
+  - Avoid single-child chains
+  ? `#details(title: [Heading])[...]` — compact style for less important info when you need to fit more
+* Table: `#ledger(2, [H1], [H2], [a], [b])` (first arg = column count; flat cells; row 1 auto-bold header)
+* Attribution (required) / caption: `#note[...]`
+* Figure: `#fig("figure.svg", caption: [...])` — only if `plot` block declared (caption auto-styled)
+
+## 2b Typst
+
+Valid Typst body only (no Markdown, LaTeX, raw SVG, external assets, or extra `#set`/`#show`):
+* Text: `*bold*`, `_italic_`, `` `code` ``, `- bullet`, `+ numbered`, `\` break, `// comment`
+* Math: `$inline$`, `$ block $`; no `\cmd`; `()` groups (`x^(n+1)`), `/` fracs, `a b` spaced, `"text"`, bare symbols (`alpha`, `<=`)
+* Escape literal `# $ @ < > * _ [ ]` with `\` in text
+
+## 3 Output
+
+! Both blocks required: exactly one `kos`, then one complete `typst`; no commentary
+* `kos`: two-space nested kospec notes (no meta-reasoning)
+  ? If a graphic helps, append one `plot` block (3 backticks, tag `plot`, not `json`) at end of `kos`, and wrap `kos` in 4 backticks; renderer builds `figure.svg`
+  ! Thesis and supporting evidence captured → close `kos` and immediately begin `typst`
+* `typst`: starts with `#import` + `#show: sheet.with(...)`, includes short source `#note[...]`
+
+### Plot JSON (`kind` required)
+* `timeline`: `{kind, events: [{at, label}]}` (≤12)
+* `bar`: `{kind, measure, unit, items: [{label, value}]}` (≤8)
+* `flow`: `{kind, nodes, edges: [[i, j]]}`
+  = `i` and `j` index `nodes` starting at 0; edge runs from `i` to `j`
+* `curve`: `{kind, x_label, y_label, series: [{label, points}]}`
+  = Each point is a numeric `[x, y]` pair; `x` strictly increases within each series
+* `regime`: `{kind, x_label, y_label, bands: [{label, lo, hi}]}`

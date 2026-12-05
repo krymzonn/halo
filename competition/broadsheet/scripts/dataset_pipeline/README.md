@@ -4,13 +4,14 @@
 * Paths below run from repository root
 
 ```sh
-python3 scripts/build_broadsheet_dataset.py ingest-local docs.md sources.jsonl \
-  --license CC0-1.0 --out /tmp/opencode/prepared.jsonl
-python3 scripts/build_broadsheet_dataset.py split /tmp/opencode/prepared.jsonl \
-  --seed pilot --out-dir /tmp/opencode/sealed
-python3 scripts/generate_broadsheet_eval.py --seed judge-nonce --count 96 \
-  --train-index /tmp/opencode/sealed/train_index.json --out /tmp/opencode/fresh.jsonl
-python3 -m unittest discover -s tests -p test_dataset_pipeline.py
+scratch=$(mktemp -d)
+python3 competition/broadsheet/scripts/build_broadsheet_dataset.py ingest-local docs.md sources.jsonl \
+  --license CC0-1.0 --out "$scratch/prepared.jsonl"
+python3 competition/broadsheet/scripts/build_broadsheet_dataset.py split "$scratch/prepared.jsonl" \
+  --seed pilot --out-dir "$scratch/sealed"
+python3 competition/broadsheet/scripts/generate_broadsheet_eval.py --seed judge-nonce --count 96 \
+  --train-index "$scratch/sealed/train_index.json" --out "$scratch/fresh.jsonl"
+(cd competition/broadsheet && python3 -m unittest discover -s tests -p test_dataset_pipeline.py)
 ```
 
 * Intake JSONL: `source`, `provenance: {"license": …}`, optional `id`, `mode`,
@@ -51,10 +52,10 @@ python3 -m unittest discover -s tests -p test_dataset_pipeline.py
 ## Partner dry runs and fixtures
 
 ```sh
-python3 scripts/build_broadsheet_dataset.py ingest-firecrawl --dry-run \
+python3 competition/broadsheet/scripts/build_broadsheet_dataset.py ingest-firecrawl --dry-run \
   --input crawl-plan.jsonl --max-credits 250
-python3 scripts/build_broadsheet_dataset.py draft-teachers --dry-run \
-  --input /tmp/opencode/sealed/sft.jsonl --max-items 24 --max-budget-usd 1 \
+python3 competition/broadsheet/scripts/build_broadsheet_dataset.py draft-teachers --dry-run \
+  --input "$scratch/sealed/sft.jsonl" --max-items 24 --max-budget-usd 1 \
   --nebius-model fixture/nebius-v1 --nebius-request-usd 0.01 \
   --baseten-model fixture/baseten-v1 --baseten-request-usd 0.01 \
   --openrouter-model fixture/openrouter-v1 --openrouter-request-usd 0.01

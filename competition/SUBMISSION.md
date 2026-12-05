@@ -15,7 +15,9 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+We train Inkling-2-Mini to turn a source excerpt into structured notes and a printable Typst sheet.
+The Broadsheet adapter trains attention adapters and routers across loop visits while keeping the experts frozen.
+We evaluate the rendered sheets and check general retention. The [methods and development measurements](broadsheet/METHODS.md) include the supervised training settings and the separate one-page Tersheet assessment.
 
 ## Result
 

@@ -1,11 +1,11 @@
 # Broadsheet grader v1
 
 ```sh
-python3 scripts/grade_broadsheet.py --item item.json --completion response.txt --json
-python3 scripts/grade_broadsheet.py --suite tests/fixtures/broadsheet/manifest.json
+python3 competition/broadsheet/scripts/grade_broadsheet.py --item item.json --completion response.txt --json
+python3 competition/broadsheet/scripts/grade_broadsheet.py --suite competition/broadsheet/tests/fixtures/broadsheet/manifest.json
 ```
 
-* Item: `{"source":"…","mode":"handbook"}`; `mode` may be `briefing`. Response: four-backtick `kos` fence, then three-backtick `typst` body fence; see [task contract](../../plans/02-broadsheet-task-and-grader.md).
+* Item: `{"source":"…","mode":"handbook"}`; `mode` may be `briefing`. Response: four-backtick `kos` fence, then three-backtick `typst` body fence; see the [thermal response fixture](../../tests/fixtures/broadsheet/thermal.response.txt).
 * Scoring stdout: `D/F/X/S/L`, gate reason, caps, warnings, raw/effective page measurements, evidence diagnostics, and replay digests. Candidate rejection scores `0` (CLI status `0`); invalid item/toolchain exits `2`; failed fixture assertions exit `1`. Timing lives only in the suite report.
 * Runtime: non-root user on Linux x86-64/aarch64 with Landlock ABI ≥3 and seccomp, Python ≥3.10 + Pillow, Typst `0.15.1`, and Poppler `pdfinfo`, `pdftotext`, `pdftohtml` on `PATH`. One serial worker; use distinct processes for parallel scoring, not threads.
   * Local fonts discovered under `fonts/` beside this README, per-user font roots, and `/usr/{local/,}share/fonts`; `--font-path DIR` (repeatable) overrides discovery. Typst-embedded Libertinus Serif is supported; provide IBM Plex Sans (incl. Condensed faces) and Mono. GoMono Nerd Font Mono optional; preamble falls back to IBM Plex Mono. No ambient system-font search in the renderer.
