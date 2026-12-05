@@ -101,6 +101,7 @@ _EXPECTED = {
     },
     "OfflineGRPOScriptArguments": {
         "generate_eval_examples": "True",
+        "initial_adapter_dir": "None",
         "num_eval_examples": "50",
     },
     "OnlineGRPOScriptArguments": {
