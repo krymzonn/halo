@@ -22,6 +22,18 @@ Use a fresh output store. Add `--dry-run` to inspect the resolved recipe before 
 
 The first DPO round used 97 chosen/rejected pairs and the frozen `E_blap` parent to compute reference log probabilities. On the same development evaluation, mean score moved from 0.4685 to 0.4697 with the same 17 passes; general retention fell from 62 to 60. The small difference does not settle the choice of checkpoint. The original input-length setting still needs verification before this round has a reproducible recipe.
 
+## Auditing expanded SFT data
+
+With a local copy of the frozen v1 dataset, the v2 expansion, and the pinned Mini tokenizer in the Hugging Face cache, replay the audit without a provider call:
+
+```sh
+python competition/broadsheet/scripts/verify_v2_dataset.py "$V2_DIR" \
+  --sealed-dir "$V1_DIR" --hf-cache-dir "$HF_HUB_CACHE" \
+  --expect-sheets 273 --expect-rehearsal 51
+```
+
+The audit checks the v1 file hashes, compares source families and text for overlap, regrades new sheets and renders the training messages to measure token counts. It verifies the recorded policy verdicts without requesting new ones.
+
 ## One-page Tersheet assessment
 
 The [v0.3.5 generation prompt](prompts/tersheet/v0.3.5.kos) asks for an outline and a printable Typst sheet. The [template](scripts/tersheet/tersheet.typ) enforces the one-page contract in strict mode. Assessment mode renders spill pages so lost content can be measured. These are separate checks; rendering in assessment mode does not imply a strict pass.
