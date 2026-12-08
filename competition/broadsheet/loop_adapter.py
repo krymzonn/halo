@@ -212,7 +212,7 @@ def _verify_resident_config(config, model, manifest):
     if unsupported:
         raise ValueError(f"Resident views require ordinary attention LoRA; unsupported PEFT options: {unsupported}")
     saved_modules = {"mlp.gate"}
-    if manifest and manifest["router_mode"] != "off":
+    if manifest and (manifest["router_mode"] != "off" or manifest.get("middle_pass_repeats", 1) > 1):
         saved_modules.add("loop_router_control")
     if set(config.modules_to_save or ()) != saved_modules:
         raise ValueError(f"Resident views require modules_to_save={sorted(saved_modules)}")
@@ -245,6 +245,7 @@ def _load_adapter(model, spec, *, dtype, use_grouped_gemm, pristine=None):
             irou=manifest.get("irou", False),
             irou_dim=manifest.get("irou_dim", IROU_DIM),
             sink17=manifest.get("sink17", False),
+            middle_pass_repeats=manifest.get("middle_pass_repeats", 1),
         )
         stamp_loop_routing_run(model, use_grouped_gemm=use_grouped_gemm, dtype=dtype)
         verify_loop_adapter_design(adapter_dir, model, manifest, design)

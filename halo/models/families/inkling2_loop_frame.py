@@ -1,4 +1,4 @@
-"""Pass-local data shared by Inkling-2-Mini attention and routing within one decoder invocation."""
+"""Inkling-2-Mini's text-forward message states and decoder-local attention and routing controls."""
 
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -11,6 +11,7 @@ from torch import nn
 @dataclass
 class LoopFrame:
     owner_key: int
+    # Semantic adapter bank: all middle visits read P1.
     p: int
     mlp_message: torch.Tensor | None
     control: nn.Module | None
@@ -50,3 +51,41 @@ def record_loop_sink_mass(owner: int, mass: torch.Tensor) -> None:
     groups = frame.control.sink_to_router.in_features
     grouped = mass.unflatten(1, (groups, -1)).mean(2)
     frame.sink_mass = grouped.transpose(1, 2).reshape(-1, groups)
+
+
+@dataclass
+class _MiddlePassFrame:
+    message_query: torch.Tensor
+    alpha: torch.Tensor
+    source_visit: int = -1
+    states: torch.Tensor | None = None
+
+
+_middle_pass_frame: ContextVar[_MiddlePassFrame | None] = ContextVar("inkling2_middle_pass_frame", default=None)
+
+
+@contextmanager
+def middle_pass_frame(message_input: nn.Module, alpha: torch.Tensor):
+    """Scope the accepted message source to one text forward, outside the checkpointed decoder calls."""
+    # PEFT's modules_to_save wrapper delegates query to the active copy that executes the forward.
+    token = _middle_pass_frame.set(_MiddlePassFrame(message_input.query, alpha))
+    try:
+        yield
+    finally:
+        _middle_pass_frame.reset(token)
+
+
+def loop_message_states(message_input, block_states, partial_block_states, loop_layer_idx) -> torch.Tensor:
+    """Return the complete message source before its layer-specific queries attend over it."""
+    frame = _middle_pass_frame.get()
+    blending = frame is not None and frame.message_query is message_input.query
+    # Each later visit asks once per layer for messages from the same previous visit.
+    if blending and loop_layer_idx != 0:
+        return frame.states
+    states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
+    if blending:
+        frame.source_visit += 1
+        if frame.source_visit >= 2:
+            states = torch.lerp(frame.states, states, frame.alpha[frame.source_visit - 2])
+        frame.states = states
+    return states

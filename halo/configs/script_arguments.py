@@ -139,7 +139,13 @@ class ModelArguments(ModelConfig):
     )
     untied_loop_attn_lora: bool = field(
         default=False,
-        metadata={"help": "Give each Inkling-2-Mini loop pass its own attention LoRA over a shared frozen weight."},
+        metadata={"help": "Give P0, P1 and P2 separate attention LoRA factors; repeated middle visits share P1."},
+    )
+    middle_pass_repeats: int = field(
+        default=1,
+        metadata={
+            "help": "Inkling-2-Mini: number of middle core visits between P0 and P2. Extra visits start gated off."
+        },
     )
 
     def __post_init__(self):
@@ -159,6 +165,10 @@ class ModelArguments(ModelConfig):
         # TRL collapses a one-entry list to its bare entry, which PEFT reads as a regex: `[o_proj]` adapts nothing.
         self.lora_target_modules = list(targets)
 
+    @property
+    def uses_inkling2_loop_adapter(self) -> bool:
+        return self.inkling2_loop_router != "off" or self.untied_loop_attn_lora or self.middle_pass_repeats > 1
+
     def _validate_inkling2_loop_arguments(self) -> None:
         mode = self.inkling2_loop_router
         choices = get_args(LoopRouterOption)
@@ -167,12 +177,6 @@ class ModelArguments(ModelConfig):
         for field_name in ("tied_pass_control", "untied_loop_attn_lora"):
             if not isinstance(value := getattr(self, field_name), bool):
                 raise ValueError(f"{field_name} must be a boolean, got {value!r}.")
-        if (mode != "off" or self.untied_loop_attn_lora) and self.use_peft is not True:
-            raise ValueError("Inkling-2-Mini loop router control and untied attention LoRA require use_peft: true.")
-        if (mode != "off" or self.untied_loop_attn_lora) and self.lora_target_parameters:
-            raise ValueError(
-                "Inkling-2-Mini loop adapters require attention LoRA; leave lora_target_parameters unset."
-            )
         if self.tied_pass_control and mode == "off":
             raise ValueError("tied_pass_control requires an enabled inkling2_loop_router.")
         validate_loop_router_options(
@@ -181,7 +185,18 @@ class ModelArguments(ModelConfig):
             blap_rank=self.blap_rank,
             blap_late_rank=self.blap_late_rank,
             blap_late_layers=self.blap_late_layers,
+            middle_pass_repeats=self.middle_pass_repeats,
         )
+        if self.uses_inkling2_loop_adapter and self.use_peft is not True:
+            raise ValueError("Inkling-2-Mini loop adapters require use_peft: true.")
+        if self.uses_inkling2_loop_adapter and self.lora_target_parameters:
+            raise ValueError(
+                "Inkling-2-Mini loop adapters require attention LoRA; leave lora_target_parameters unset."
+            )
+        if self.middle_pass_repeats > 1 and self.lora_dropout != 0:
+            raise ValueError(
+                "middle_pass_repeats > 1 requires lora_dropout: 0 to preserve step-zero training outputs."
+            )
 
 
 @dataclass

@@ -68,6 +68,8 @@ def _checkpoint_manifest(parent, *, verify=False):
 def _checkpoint_design(parent, manifest):
     if manifest is None:
         return "B", {}
+    schema = manifest.get("schema")
+    repeated = schema == 4
     by_design = {
         ("off", True, False): "B_untied",
         ("pass_bias", False, False): "C",
@@ -77,23 +79,42 @@ def _checkpoint_design(parent, manifest):
         ("blap", True, False): "E_blap",
         ("blap_message_readout", True, False): "E_blap_m2",
     }
+    if repeated:
+        by_design["off", False, False] = "B"
     arm = by_design.get((manifest["router_mode"], manifest["untied_loop_attn_lora"], manifest["tied_pass_control"]))
     if not arm:
         raise ValueError("Parent checkpoint is outside the Broadsheet SFT ladder")
     blap = arm in ("E_blap", "E_blap_m2")
-    schema = 2 if blap else 1
+    supported = (2, 3, 4) if blap else (1, 4)
     if (
-        type(manifest.get("schema")) is not int
-        or manifest["schema"] != schema
+        type(schema) is not int
+        or schema not in supported
         or manifest.get("halo_implementation") != f"halo-inkling2-loop-routing-v{schema}"
     ):
-        raise ValueError(f"Expected a v{schema} router design for {arm} in {parent}")
+        raise ValueError(f"Unsupported router design schema for {arm} in {parent}")
     inherited = _BLAP_RECIPE_FIELDS if blap else ()
     if arm in ("D_untied", "E_blap_m2"):
         inherited = (*inherited, "message_readout_layers")
     if not all(key in manifest for key in inherited) or (blap and "blap_layers" not in manifest):
         raise ValueError(f"Incomplete router design for {arm} in {parent}")
-    return arm, {key: manifest[key] for key in inherited}
+    fields = {key: manifest[key] for key in inherited}
+    if repeated:
+        repeats = manifest.get("middle_pass_repeats")
+        if type(repeats) is not int or repeats <= 1:
+            raise ValueError(f"Invalid middle_pass_repeats for {arm} in {parent}")
+        fields["middle_pass_repeats"] = repeats
+        if manifest["router_mode"] == "off":
+            fields["lora_modules_to_save"] = ["mlp.gate", "loop_router_control"]
+    if blap and schema >= 3:
+        if any(type(manifest.get(name)) is not bool for name in ("irou", "sink17")):
+            raise ValueError(f"Incomplete BLAP controls for {arm} in {parent}")
+        controls = [name for name in ("irou", "sink17") if manifest[name]]
+        if controls:
+            # These are the three BLAP presets exposed by ModelArguments; iRou has a fixed width there.
+            if arm != "E_blap" or ("irou" in controls and manifest.get("irou_dim") != 64):
+                raise ValueError(f"Parent BLAP controls have no matching training preset in {parent}")
+            fields["inkling2_loop_router"] = "_".join(["blap", *controls])
+    return arm, fields
 
 
 def _recipe(args, arm, work, yaml, *, parent_fields):
@@ -175,6 +196,7 @@ def _recipe(args, arm, work, yaml, *, parent_fields):
         "use_peft",
         "merge_expert_lora_on_save",
         "inkling2_loop_router",
+        "middle_pass_repeats",
         "untied_loop_attn_lora",
         "tied_pass_control",
         "message_readout_layers",
@@ -188,7 +210,7 @@ def _recipe(args, arm, work, yaml, *, parent_fields):
     }
     fixed.update(k for k in recipe if k.startswith("lora_"))
     for key in fixed & custom.keys():
-        if custom[key] != recipe.get(key):
+        if custom[key] != recipe.get(key, 1 if key == "middle_pass_repeats" else None):
             raise ValueError(f"--config {key} disagrees with parent recipe")
     if custom.get("resume_from_checkpoint") or custom.keys() & _SFT_FIELDS:
         raise ValueError("--config must describe a fresh offline round without SFT fields")

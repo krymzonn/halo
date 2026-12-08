@@ -15,6 +15,7 @@ from transformers.models.inkling2_loop.modeling_inkling2_loop import (
     Inkling2LoopSlidingLoopDecoderLayer,
 )
 
+from halo.config_validation import require_int
 from halo.models.families.inkling2_loop_frame import LoopFrame as LoopFrame
 from halo.models.families.inkling2_loop_frame import loop_frame as loop_frame
 from halo.models.families.inkling2_loop_frame import require_loop_frame
@@ -29,6 +30,8 @@ BLAP_MODES = ("blap", "blap_message_readout")
 MESSAGE_READOUT_MODES = ("message_readout", "blap_message_readout")
 READOUT_RANK = 8
 IROU_DIM = 64
+# P0, P1 and P2 each own a bank. Every middle visit reuses P1.
+LOOP_ADAPTER_PASSES = 3
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,7 @@ class Inkling2LoopDesign:
     sink17: bool = False
     sink_heads: int = 0
     sink_groups: int = 0
+    middle_pass_repeats: int = 1
 
     @property
     def readout_rank(self) -> int | None:
@@ -98,8 +102,10 @@ def validate_loop_router_options(
     blap_rank: int | None,
     blap_late_rank: int | None,
     blap_late_layers: Sequence[int] | None,
+    middle_pass_repeats: int = 1,
 ) -> tuple[tuple[int, ...] | None, tuple[int, ...] | None]:
     """Validate mode-specific options and return supplied layer indices in ascending order."""
+    require_int("Inkling-2-Mini", ge=1, middle_pass_repeats=middle_pass_repeats)
     router_mode, _, _ = _router_preset(router_mode)
     if message_readout_layers is not None:
         if router_mode not in MESSAGE_READOUT_MODES:
@@ -131,6 +137,7 @@ def resolve_inkling2_loop_design(
     irou: bool = False,
     irou_dim: int = IROU_DIM,
     sink17: bool = False,
+    middle_pass_repeats: int = 1,
 ) -> Inkling2LoopDesign | None:
     """Resolve the experiment against the loaded text stack; return None for the off design."""
     if router_mode not in get_args(LoopRouterOption):
@@ -152,11 +159,12 @@ def resolve_inkling2_loop_design(
         blap_rank=blap_rank,
         blap_late_rank=blap_late_rank,
         blap_late_layers=blap_late_layers,
+        middle_pass_repeats=middle_pass_repeats,
     )
     if router_mode == "off":
         if tied_pass_control:
             raise ValueError("tied_pass_control requires an enabled Inkling-2-Mini loop router")
-        if not untied_loop_attn_lora:
+        if not untied_loop_attn_lora and middle_pass_repeats == 1:
             return None
 
     config = model.config
@@ -166,9 +174,21 @@ def resolve_inkling2_loop_design(
     backbone = backbone_with_layers(model)
     layers = decoder_layers(backbone)
     depth = text.num_hidden_layers
-    start, end, passes = text.loop_layer_index_start, text.loop_layer_index_end, text.loop_num_passes
-    if layers is None or len(layers) != depth or not 0 <= start < end <= depth or passes != 3:
-        raise ValueError("Inkling-2-Mini loop experiments require a valid core and exactly three passes")
+    start, end = text.loop_layer_index_start, text.loop_layer_index_end
+    installed = get_inkling2_loop_design(model)
+    expected_passes = installed.num_passes if installed is not None else LOOP_ADAPTER_PASSES
+    if (
+        layers is None
+        or len(layers) != depth
+        or not 0 <= start < end <= depth
+        or text.loop_num_passes != expected_passes
+    ):
+        raise ValueError("Inkling-2-Mini loop experiments require a valid core and a three-pass base checkpoint")
+    if middle_pass_repeats > 1 and text.attention_dropout != 0:
+        raise ValueError(
+            "middle_pass_repeats > 1 requires attention_dropout: 0 to preserve step-zero training outputs"
+        )
+    passes = middle_pass_repeats + 2
     eps = text.rms_norm_eps
     if not 0 < eps < math.inf:
         raise ValueError("Inkling-2-Mini loop experiments require a positive finite rms_norm_eps")
@@ -203,6 +223,7 @@ def resolve_inkling2_loop_design(
         core_start=start,
         core_end=end,
         num_passes=passes,
+        middle_pass_repeats=middle_pass_repeats,
         cache_offsets=(0, *(depth - start + (p - 1) * (end - start) for p in range(1, passes))),
         hidden_size=text.hidden_size,
         num_experts=text.n_routed_experts,
@@ -286,7 +307,7 @@ class LoopRouterControl(nn.Module):
         self, design: Inkling2LoopDesign, *, device: torch.device, read_message: bool, layer_rank: int | None = None
     ):
         super().__init__()
-        rows = 1 if design.tied_pass_control else design.num_passes
+        rows = 1 if design.tied_pass_control else LOOP_ADAPTER_PASSES
         self.tied = design.tied_pass_control
         self.hidden_size = design.hidden_size
         self.num_experts = design.num_experts
@@ -323,6 +344,8 @@ class LoopRouterControl(nn.Module):
     ) -> torch.Tensor:
         if logits.ndim != 2 or logits.shape[-1] != self.num_experts:
             raise ValueError("Inkling loop router logits must have shape [tokens, experts]")
+        if self.slope_down is None and self.pass_bias is None:
+            return logits  # Router off: this control holds only the middle-pass blend gates.
         row = 0 if self.tied else pass_idx
         with torch.autocast(logits.device.type, enabled=False):
             if self.slope_down is not None:
@@ -376,7 +399,7 @@ class LoopPassLinear(nn.Module):
         super().__init__()
         self._inkling_loop_owner = owner_key
         self.by_pass = nn.ModuleList([original])
-        for _ in range(2):
+        for _ in range(1, LOOP_ADAPTER_PASSES):
             alias = nn.Linear(
                 original.in_features, original.out_features, bias=False, device="meta", dtype=original.weight.dtype
             )
@@ -394,8 +417,8 @@ def verify_loop_attention_aliases(model: nn.Module) -> None:
             continue
         leaves = [leaf.get_base_layer() if hasattr(leaf, "get_base_layer") else leaf for leaf in module.by_pass]
         if (
-            len(leaves) != 3
-            or len({id(leaf) for leaf in leaves}) != 3
+            len(leaves) != LOOP_ADAPTER_PASSES
+            or len({id(leaf) for leaf in leaves}) != LOOP_ADAPTER_PASSES
             or any(type(leaf) is not nn.Linear or leaf.weight is not leaves[0].weight for leaf in leaves)
             or leaves[0].weight.requires_grad
             or leaves[0].weight.is_meta
@@ -422,11 +445,13 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
         irou=design.irou,
         irou_dim=design.irou_dim,
         sink17=design.sink17,
+        middle_pass_repeats=design.middle_pass_repeats,
     )
     if design != resolved:
         raise ValueError("Inkling-2-Mini loop design does not match the loaded model")
 
-    layers = decoder_layers(backbone_with_layers(model))
+    backbone = backbone_with_layers(model)
+    layers = decoder_layers(backbone)
     core = []
     devices = set()
     for index, layer in enumerate(layers):
@@ -459,7 +484,8 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
             owner = id(layer)
             layer._inkling_loop_owner = gate._inkling_loop_owner = owner
             layer._inkling_loop_offsets = design.cache_offsets
-            if design.router_mode != "off":
+            blend = index == design.core_end - 1 and design.middle_pass_repeats > 1
+            if design.router_mode != "off" or blend:
                 rank = design.blap_late_rank if index in design.blap_late_layers else design.blap_rank
                 layer.loop_router_control = LoopRouterControl(
                     design,
@@ -467,6 +493,10 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
                     read_message=index in design.message_readout_layers,
                     layer_rank=rank,
                 )
+                if blend:
+                    layer.loop_router_control.middle_pass_alpha = nn.Parameter(
+                        torch.zeros(design.middle_pass_repeats - 1, device=gate.weight.device, dtype=torch.float32)
+                    )
             for projection, linear in projections:
                 linear.requires_grad_(False)
                 projection.linear = LoopPassLinear(linear, owner)
@@ -480,12 +510,13 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
                 layer.self_attn._inkling_sink_owner = id(layer)
                 control = layer.loop_router_control
                 control.sink_offset = nn.Parameter(
-                    torch.zeros(design.num_passes, design.sink_heads, device=gate.weight.device, dtype=torch.float32)
+                    torch.zeros(LOOP_ADAPTER_PASSES, design.sink_heads, device=gate.weight.device, dtype=torch.float32)
                 )
                 control.sink_to_router = nn.Linear(
                     design.sink_groups, design.num_experts, bias=False, device=gate.weight.device, dtype=torch.float32
                 )
                 nn.init.zeros_(control.sink_to_router.weight)
-    model._inkling_loop_design = design
     if design.untied_loop_attn_lora:
         verify_loop_attention_aliases(model)
+    text_config(model.config).loop_num_passes = design.num_passes
+    model._inkling_loop_design = backbone._inkling_loop_design = design

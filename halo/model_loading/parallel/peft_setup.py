@@ -306,9 +306,10 @@ def _loop_attention_paths(model: torch.nn.Module, design: Inkling2LoopDesign) ->
         for projection in INKLING2_ATTENTION_LINEARS:
             path = f"{layer_root}.{index}.self_attn.{projection}"
             if design.core_start <= index < design.core_end:
-                if not isinstance(model.get_submodule(path), LoopPassLinear):
+                linear = model.get_submodule(path)
+                if not isinstance(linear, LoopPassLinear):
                     raise RuntimeError(f"Untied Inkling-2-Mini attention projection {path} must be a LoopPassLinear.")
-                paths[path] = tuple(f"{path}.by_pass.{p}" for p in range(design.num_passes))
+                paths[path] = tuple(f"{path}.by_pass.{p}" for p in range(len(linear.by_pass)))
             else:
                 paths[path] = (path,)
     return paths

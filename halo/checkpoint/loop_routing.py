@@ -23,6 +23,7 @@ from halo.checkpoint.weights_source import weights_read_at, weights_read_from
 from halo.models.families.inkling2_loop_routing import (
     BLAP_MODES,
     IROU_DIM,
+    LOOP_ADAPTER_PASSES,
     MESSAGE_READOUT_MODES,
     READOUT_RANK,
     Inkling2LoopDesign,
@@ -36,6 +37,7 @@ LOOP_ROUTING_MANIFEST_FILE = "router_design.json"
 _SCHEMA = 1
 _BLAP_SCHEMA = 2
 _BLAP_CONTROL_SCHEMA = 3
+_REPEATED_MIDDLE_SCHEMA = 4
 _IMPLEMENTATION_PREFIX = "halo-inkling2-loop-routing-v"
 _BLAP_FIELDS = frozenset({"blap_layers", "blap_rank", "blap_late_layers", "blap_late_rank"})
 _BLAP_CONTROL_FIELDS = frozenset({"irou", "irou_dim", "sink17", "sink_heads", "sink_groups"})
@@ -149,6 +151,7 @@ def _live_manifest_fields(base_model, design: Inkling2LoopDesign | None) -> dict
         raise ValueError("Inkling 2 loop adapter requires stamp_loop_routing_run after loading the base.")
     name, revision, fixture = _base_identity(base_model)
     fields = asdict(design)
+    repeated = design.middle_pass_repeats > 1
     schema = _SCHEMA
     if design.router_mode in BLAP_MODES:
         schema = _BLAP_SCHEMA
@@ -157,11 +160,15 @@ def _live_manifest_fields(base_model, design: Inkling2LoopDesign | None) -> dict
     else:
         for key in _BLAP_FIELDS:
             del fields[key]
-    if design.irou or design.sink17:
+    if design.irou or design.sink17 or (repeated and design.router_mode in BLAP_MODES):
         schema = _BLAP_CONTROL_SCHEMA
     else:
         for key in _BLAP_CONTROL_FIELDS:
             del fields[key]
+    if repeated:
+        schema = _REPEATED_MIDDLE_SCHEMA
+    else:
+        del fields["middle_pass_repeats"]
     return {
         "schema": schema,
         "halo_implementation": f"{_IMPLEMENTATION_PREFIX}{schema}",
@@ -180,12 +187,16 @@ def _live_manifest_fields(base_model, design: Inkling2LoopDesign | None) -> dict
 
 def _validate_manifest_fields(manifest: dict, where: Path) -> None:
     schema = manifest.get("schema") if isinstance(manifest, dict) else None
-    if type(schema) is not int or schema not in (_SCHEMA, _BLAP_SCHEMA, _BLAP_CONTROL_SCHEMA):
+    if type(schema) is not int or schema not in (_SCHEMA, _BLAP_SCHEMA, _BLAP_CONTROL_SCHEMA, _REPEATED_MIDDLE_SCHEMA):
         raise ValueError(f"{where} does not describe a supported Inkling 2 loop adapter schema/implementation.")
-    blap = schema != _SCHEMA
+    repeated = schema == _REPEATED_MIDDLE_SCHEMA
+    blap = manifest.get("router_mode") in BLAP_MODES if repeated else schema != _SCHEMA
     expected_fields = _MANIFEST_FIELDS | _BLAP_FIELDS if blap else _MANIFEST_FIELDS
-    if schema == _BLAP_CONTROL_SCHEMA:
+    blap_controls = schema == _BLAP_CONTROL_SCHEMA or (repeated and blap)
+    if blap_controls:
         expected_fields |= _BLAP_CONTROL_FIELDS
+    if repeated:
+        expected_fields |= {"middle_pass_repeats"}
     if manifest.keys() != expected_fields or manifest["halo_implementation"] != f"{_IMPLEMENTATION_PREFIX}{schema}":
         raise ValueError(f"{where} does not describe a supported Inkling 2 loop adapter schema/implementation.")
     for fields, kind in ((_STRING_FIELDS, str), (_INT_FIELDS, int), (_BOOL_FIELDS, bool), (_DIGEST_FIELDS, str)):
@@ -208,21 +219,24 @@ def _validate_manifest_fields(manifest: dict, where: Path) -> None:
     mode, tied, untied = (manifest[key] for key in ("router_mode", "tied_pass_control", "untied_loop_attn_lora"))
     if (
         mode not in get_args(LoopRouterMode)
-        or (mode == "off" and (tied or not untied))
+        or (mode == "off" and (tied or not (untied or repeated)))
         or blap != (mode in BLAP_MODES)
     ):
         raise ValueError(f"Invalid installed router/attention design in {where}.")
     start, end, passes, hidden, experts = (manifest[key] for key in _INT_FIELDS)
+    repeats = manifest.get("middle_pass_repeats", 1)
+    if repeated and (type(repeats) is not int or repeats <= 1):
+        raise ValueError(f"Invalid middle_pass_repeats in {where}: expected an integer greater than one.")
     offsets = manifest["cache_offsets"]
     eps = manifest["rms_norm_eps"]
     if (
-        not (0 <= start < end and passes == 3 and hidden > 0 and experts > 0)
+        not (0 <= start < end and passes == repeats + 2 and hidden > 0 and experts > 0)
         or not isinstance(offsets, list)
         or any(type(offset) is not int for offset in offsets)
         or len(offsets) != passes
         or offsets[0] != 0
         or offsets[1] < end - start
-        or offsets[2] - offsets[1] != end - start
+        or any(offset != offsets[1] + i * (end - start) for i, offset in enumerate(offsets[2:], 1))
         or type(eps) not in (float, int)
         or not 0 < eps < math.inf
     ):
@@ -257,10 +271,10 @@ def _validate_manifest_fields(manifest: dict, where: Path) -> None:
             if type(manifest[field]) is not int or manifest[field] <= 0:
                 raise ValueError(f"Invalid {field} in {where}: expected a positive integer.")
 
-    if schema == _BLAP_CONTROL_SCHEMA:
+    if blap_controls:
         irou, sink17 = manifest["irou"], manifest["sink17"]
-        if type(irou) is not bool or type(sink17) is not bool or not (irou or sink17):
-            raise ValueError(f"Invalid irou or sink17 in {where}: expected boolean flags with at least one enabled.")
+        if type(irou) is not bool or type(sink17) is not bool or not (irou or sink17 or repeated):
+            raise ValueError(f"Invalid irou or sink17 flags for schema {schema} in {where}.")
         dim = manifest["irou_dim"]
         if type(dim) is not int or dim <= 0 or (not irou and dim != IROU_DIM):
             raise ValueError(f"Invalid irou_dim in {where}: expected a positive integer or its default with irou off.")
@@ -287,16 +301,20 @@ def _safetensors_path(adapter_dir: str) -> str:
 def _verify_control_payload(manifest: dict, keys: tuple[str, ...], path: str) -> None:
     """Verify the physical layers, ranks and precision against the saved tensor headers before building controls."""
     hidden, experts = manifest["hidden_size"], manifest["num_experts"]
-    rows = 1 if manifest["tied_pass_control"] else manifest["num_passes"]
+    rows = 1 if manifest["tied_pass_control"] else LOOP_ADAPTER_PASSES
     expected = {}
     for key in keys:
         gate = re.search(r"\.layers\.(\d+)\.mlp\.gate\.weight$", key)
         if gate is None:
             continue
         index = int(gate[1])
-        if not manifest["core_start"] <= index < manifest["core_end"] or manifest["router_mode"] == "off":
+        if not manifest["core_start"] <= index < manifest["core_end"]:
             continue
         prefix = key.removesuffix("mlp.gate.weight") + "loop_router_control."
+        if index == manifest["core_end"] - 1 and "middle_pass_repeats" in manifest:
+            expected[prefix + "middle_pass_alpha"] = (manifest["middle_pass_repeats"] - 1,)
+        if manifest["router_mode"] == "off":
+            continue
         if manifest["router_mode"] in BLAP_MODES:
             rank = manifest["blap_late_rank"] if index in manifest["blap_late_layers"] else manifest["blap_rank"]
             expected[prefix + "slope_down.weight"] = (rank, hidden)
@@ -310,12 +328,12 @@ def _verify_control_payload(manifest: dict, keys: tuple[str, ...], path: str) ->
             expected[prefix + "irou.expert_descriptors"] = (experts, manifest["irou_dim"])
             expected[prefix + "irou.refine.weight"] = (experts, manifest["irou_dim"])
         if manifest.get("sink17") and index == manifest["core_end"] - 1:
-            expected[prefix + "sink_offset"] = (manifest["num_passes"], manifest["sink_heads"])
+            expected[prefix + "sink_offset"] = (LOOP_ADAPTER_PASSES, manifest["sink_heads"])
             expected[prefix + "sink_to_router.weight"] = (experts, manifest["sink_groups"])
     actual = {key for key in keys if is_loop_control_key(key)}
     if actual != expected.keys():
         raise ValueError(
-            f"{path} disagrees with the saved router_mode, message_readout_layers, irou or sink17: "
+            f"{path} disagrees with the saved router_mode, message_readout_layers, irou, sink17 or middle_pass_repeats: "
             f"missing {sorted(expected.keys() - actual)}, unexpected {sorted(actual - expected.keys())}."
         )
     with safe_open(path, framework="pt") as handle:
@@ -338,8 +356,13 @@ def _verify_manifest_config(
         or config.get("revision") != (manifest["base_revision"] or manifest["fixture_identity"])
     ):
         raise ValueError(f"{where} disagrees with the PEFT config's type, base_model_name_or_path or revision.")
+    if "middle_pass_repeats" in manifest and config.get("lora_dropout", 0) != 0:
+        raise ValueError(f"{where} requires lora_dropout: 0 for repeated middle passes.")
     keys = tuple(keys)
-    markers = (manifest["router_mode"] != "off", manifest["untied_loop_attn_lora"])
+    markers = (
+        manifest["router_mode"] != "off" or "middle_pass_repeats" in manifest,
+        manifest["untied_loop_attn_lora"],
+    )
     config_control, config_attention = _loop_markers(config, ())
     targets = config.get("target_modules")
     if isinstance(targets, list):

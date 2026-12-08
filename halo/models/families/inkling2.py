@@ -14,7 +14,13 @@ import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
-from halo.models.families.inkling2_loop_frame import loop_frame, loop_sink_logits, record_loop_sink_mass
+from halo.models.families.inkling2_loop_frame import (
+    loop_frame,
+    loop_message_states,
+    loop_sink_logits,
+    middle_pass_frame,
+    record_loop_sink_mass,
+)
 from halo.models.families.inkling2_loop_routing import condition_loop_logits, resolve_loop_pass
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
@@ -111,11 +117,26 @@ def _message_gate_forward(self, hidden_states: torch.Tensor, message: torch.Tens
     return (1 - forget_gate) * hidden_states + message_gate * message
 
 
+def _loop_text_forward(upstream):
+    """Scope the middle-pass blend around the upstream visit loop, which owns the physical KV and convolution slots."""
+
+    @functools.wraps(upstream)
+    def forward(self, *args, **kwargs):
+        design = getattr(self, "_inkling_loop_design", None)
+        if design is None or design.middle_pass_repeats == 1:
+            return upstream(self, *args, **kwargs)
+        alpha = self.layers[design.core_end - 1].loop_router_control.middle_pass_alpha
+        with middle_pass_frame(self.message_input, alpha):
+            return upstream(self, *args, **kwargs)
+
+    return forward
+
+
 def _message_attention_residual_forward(self, block_states, partial_block_states, loop_layer_idx):
     """Inkling-2-Mini's messages: a looped layer's four queries (query, key, value, MLP) attend over the previous
     pass's block states, as :func:`_block_attention_residual_forward`. Upstream hands them to the attention interface,
     which under ``inkling2_relative_flex`` would run the toolkit kernel on a call that has no heads."""
-    stacked_states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
+    stacked_states = loop_message_states(self, block_states, partial_block_states, loop_layer_idx)
     stacked_states = self.norm(stacked_states)
     hidden_size = stacked_states.shape[-1]
     queries = self.query[loop_layer_idx].float()
@@ -188,7 +209,9 @@ def _decoder_layer_forward(upstream):
             hidden = args[0] if args else kwargs["hidden_states"]
             messages = args[2] if len(args) > 2 else kwargs.get("messages")
             offset = args[7] if len(args) > 7 else kwargs.get("cache_offset", 0)
-            p = resolve_loop_pass(self._inkling_loop_offsets, offset, messages)
+            offsets = self._inkling_loop_offsets
+            visit = resolve_loop_pass(offsets, offset, messages)
+            p = 2 if visit == len(offsets) - 1 else min(visit, 1)
             mlp_message = None
             if messages is not None:
                 if messages.shape != (*hidden.shape[:-1], 4, hidden.shape[-1]) or messages.device != hidden.device:
@@ -405,6 +428,7 @@ def apply_inkling2_patches() -> None:
     _patch_module(inkling2_modeling, "Inkling2", ("SlidingDecoderLayer", "FullDecoderLayer"))
     message_residual = inkling2_loop_modeling.Inkling2LoopMessageAttentionResidual
     message_gate = inkling2_loop_modeling.Inkling2LoopMessageGate
+    text_model = inkling2_loop_modeling.Inkling2LoopTextModel
     if message_residual.forward is not _message_attention_residual_forward:
         eager = inkling2_loop_modeling.eager_attention_forward
         verify_upstream_parameters(eager, _EAGER_PARAMETERS, "_loop_eager_attention_forward")
@@ -414,6 +438,11 @@ def apply_inkling2_patches() -> None:
             "_message_attention_residual_forward",
         )
         verify_upstream_parameters(message_gate.forward, ("self", "hidden_states", "message"), "_message_gate_forward")
+        verify_upstream_parameters(
+            text_model.forward,
+            ("self", "input_ids", "attention_mask", "position_ids", "cache", "inputs_embeds", "use_cache", "kwargs"),
+            "_loop_text_forward",
+        )
     _patch_module(
         inkling2_loop_modeling,
         "Inkling2Loop",
@@ -421,6 +450,7 @@ def apply_inkling2_patches() -> None:
     )
     if message_residual.forward is not _message_attention_residual_forward:
         inkling2_loop_modeling.eager_attention_forward = _loop_eager_attention_forward(eager)
+        patch_layer_forward(text_model, _loop_text_forward(text_model.forward))
         patch_layer_forward(message_residual, _message_attention_residual_forward)
         patch_layer_forward(message_gate, _message_gate_forward)
     # A later pass hands each looped layer its messages as an fp32 positional input, which one process keeps fp32. The

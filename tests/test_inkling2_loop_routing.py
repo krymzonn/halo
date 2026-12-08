@@ -1101,17 +1101,20 @@ def test_loop_adapter_refuses_unreplayed_top_k_before_loading(source, pristine_c
 
 
 @pytest.mark.parametrize(
-    ("option", "irou", "sink17"),
+    ("option", "irou", "sink17", "repeats"),
     [
-        ("blap_message_readout", False, False),
-        ("blap_irou", True, False),
-        ("blap_sink17", False, True),
-        ("blap_irou_sink17", True, True),
+        ("blap_message_readout", False, False, 1),
+        ("blap_irou", True, False, 1),
+        ("blap_sink17", False, True, 1),
+        ("blap_irou_sink17", True, True, 1),
+        ("blap_irou_sink17", True, True, 2),
     ],
 )
-def test_model_setup_installs_configured_blap_ranks(pristine_checkpoint, monkeypatch, tmp_path, option, irou, sink17):
+def test_model_setup_installs_configured_blap(
+    pristine_checkpoint, monkeypatch, tmp_path, option, irou, sink17, repeats
+):
     arm = "E_blap_m2" if option == "blap_message_readout" else "E_blap"
-    model = replace(_model_arguments(arm), inkling2_loop_router=option)
+    model = replace(_model_arguments(arm), inkling2_loop_router=option, middle_pass_repeats=repeats)
     model.model_name_or_path = str(pristine_checkpoint)
     model.blap_rank, model.blap_late_rank, model.blap_late_layers = 3, 5, [START + 1]
     base = _tiny()
@@ -1125,6 +1128,10 @@ def test_model_setup_installs_configured_blap_ranks(pristine_checkpoint, monkeyp
     assert [control.slope_down.out_features for control in controls] == [3, 5, 3, 3]
     assert all((control.irou is not None) == irou for control in controls)
     assert (controls[-1].sink_offset is not None) == sink17
+    ids = _ids()
+    with _router_observers(loaded, ids.numel()) as (visits, _):
+        loaded(input_ids=ids, use_cache=False)
+    assert len(visits) == DEPTH + (END - START) * (repeats + 1)
 
 
 @pytest.mark.parametrize("parallelism", [None, SimpleNamespace()], ids=["no-config", "missing-control-lr"])

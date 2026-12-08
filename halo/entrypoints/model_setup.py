@@ -319,15 +319,17 @@ def _reject_unsupported_inkling2_loop_run(
 ) -> None:
     """Reject run options that cannot preserve an unmerged Mini loop adapter before loading weights."""
     pc = context.parallelism_config
-    router_enabled = model_config.inkling2_loop_router != "off"
+    control_enabled = model_config.inkling2_loop_router != "off" or model_config.middle_pass_repeats > 1
     modules_to_save = model_config.lora_modules_to_save or ()
     if isinstance(modules_to_save, str):
         modules_to_save = (modules_to_save,)
-    if not router_enabled:
+    if not control_enabled:
         if any(is_loop_control_key(name) for name in modules_to_save):
-            raise ValueError("Remove loop_router_control from lora_modules_to_save when inkling2_loop_router is off.")
+            raise ValueError("Remove loop_router_control from lora_modules_to_save when loop controls are off.")
         if getattr(pc, "loop_router_control_lr", None) is not None:
-            raise ValueError("loop_router_control_lr requires inkling2_loop_router: pass_bias or message_readout.")
+            raise ValueError(
+                "loop_router_control_lr requires an enabled inkling2_loop_router or middle_pass_repeats > 1."
+            )
         if not model_config.untied_loop_attn_lora:
             return
 
@@ -340,8 +342,8 @@ def _reject_unsupported_inkling2_loop_run(
         )
     if any(size != 1 for size in (pc.world_size, pc.ep_size, pc.cp_size, pc.tp_size, pc.expert_tp_size, pc.pp_size)):
         raise ValueError("Inkling-2-Mini loop adapters require a single process with EP, CP, TP, ETP and PP all 1.")
-    if "mlp.gate" not in modules_to_save or (router_enabled and "loop_router_control" not in modules_to_save):
-        required = "[mlp.gate, loop_router_control]" if router_enabled else "[mlp.gate]"
+    if "mlp.gate" not in modules_to_save or (control_enabled and "loop_router_control" not in modules_to_save):
+        required = "[mlp.gate, loop_router_control]" if control_enabled else "[mlp.gate]"
         raise ValueError(f"Inkling-2-Mini loop adapters require lora_modules_to_save to include {required}.")
     incompatible = [
         name
@@ -451,7 +453,7 @@ def load_model_and_tokenizer(
         mtp_head=mtp_head,
     )
     finalize_liger_after_direct_load(training_config, use_liger_kernel, model)
-    if model_config.inkling2_loop_router != "off" or model_config.untied_loop_attn_lora:
+    if model_config.uses_inkling2_loop_adapter:
         design = resolve_inkling2_loop_design(
             model,
             router_mode=model_config.inkling2_loop_router,
@@ -461,6 +463,7 @@ def load_model_and_tokenizer(
             blap_late_rank=model_config.blap_late_rank,
             blap_late_layers=model_config.blap_late_layers,
             untied_loop_attn_lora=model_config.untied_loop_attn_lora,
+            middle_pass_repeats=model_config.middle_pass_repeats,
         )
         grouped_gemm = context.parallelism_config.use_grouped_gemm
         verify_inkling2_loop_expert_backend(model, use_grouped_gemm=grouped_gemm)

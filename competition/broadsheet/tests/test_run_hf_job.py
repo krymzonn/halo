@@ -370,6 +370,36 @@ def test_offline_blap_recipe_uses_named_defaults_or_archived_ranks(arm, mode, mo
         worker.main([*archived, "--config", str(config), "--dry-run"])
 
 
+@pytest.mark.parametrize(
+    ("mode", "untied", "controls", "preset"),
+    [("blap", True, False, "blap"), ("blap", True, True, "blap_irou_sink17"), ("off", False, False, "off")],
+)
+def test_offline_job_inherits_repeat_schedule(tmp_path, mounts, capsys, mode, untied, controls, preset):
+    parent = tmp_path / "checkpoint"
+    parent.mkdir()
+    manifest = {
+        "schema": 4,
+        "halo_implementation": "halo-inkling2-loop-routing-v4",
+        "router_mode": mode,
+        "untied_loop_attn_lora": untied,
+        "tied_pass_control": False,
+        "middle_pass_repeats": 3,
+    }
+    if mode == "blap":
+        manifest.update(blap_layers=list(range(6, 18)), blap_rank=8, blap_late_rank=16, blap_late_layers=[16, 17])
+        manifest.update(irou=controls, irou_dim=64, sink17=controls)
+    (parent / "adapter_config.json").write_text("{}")
+    (parent / "router_design.json").write_text(json.dumps(manifest))
+    command = ["offline", *mounts, "--arm", str(parent), "--candidate", "round1", "--scored", str(tmp_path / "scored")]
+    recipe, _ = dry_run(command, capsys)
+    assert recipe["middle_pass_repeats"] == 3 and recipe["inkling2_loop_router"] == preset
+    assert recipe["lora_modules_to_save"] == ["mlp.gate", "loop_router_control"]
+    config = tmp_path / "offline.yaml"
+    config.write_text("middle_pass_repeats: 1\n")
+    with pytest.raises(ValueError, match="middle_pass_repeats disagrees with parent"):
+        worker.main([*command, "--config", str(config), "--dry-run"])
+
+
 def test_eval_assignments_and_seeds(mounts):
     args = worker.parse_args(
         [

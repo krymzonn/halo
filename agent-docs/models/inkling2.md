@@ -209,15 +209,23 @@ and the mean and maximum per-token L2 logit change. These measure the refinement
 alone, before any sink readout.
 
 The bias and all control up projections start at zero, preserving the base routing at step 0.
-Include `mlp.gate` in `lora_modules_to_save` for loop adapters and `loop_router_control` for any
-enabled router mode.
+Include `mlp.gate` in `lora_modules_to_save` for loop adapters. Include `loop_router_control`
+if the router is enabled or P1 repeats.
 
-With `untied_loop_attn_lora`, each core pass selects its own LoRA factors for the text q/k/v, relative
+With `untied_loop_attn_lora`, P0, P1 and P2 select separate LoRA factors for the text q/k/v, relative
 bias and output linears over the same frozen projection weights. Target the five logical `.linear`
 paths; Halo expands core targets to their per-pass leaves before PEFT wraps the model. This requires
 zero LoRA dropout and standard LoRA scaling, with no bias training, parameter targets or DoRA.
 Layers outside the core keep ordinary attention LoRA. Keep efficiency metrics off for pass-specific
 LoRA: the FLOPs estimator counts all three adapter leaves at every core visit.
+
+`middle_pass_repeats: N` runs P0, then P1 `N` times, then P2. Every extra P1 uses P1's
+attention and routing weights and writes its own KV and convolution histories. Before the
+next pass reads messages, a scalar blends the extra visit's block and hidden states into the
+previous message source. At zero initialization the following pass sees exactly the original
+P1 states. The first P1 trains the shared weights even while this coefficient is zero.
+Repeats require zero attention and LoRA dropout. On Mini, a second P1 adds 12 layer calls
+per forward (60 instead of 48).
 
 For unmerged generation and training reloads, use the
 [loop adapter checkpoint path](../reference/checkpoints.md#inkling-2-mini-loop-adapter-checkpoints).

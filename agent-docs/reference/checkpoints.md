@@ -545,10 +545,11 @@ adapter config and weights by SHA-256. Halo checks the sidecar, PEFT scaling and
 and dtypes before copying any weights. A missing sidecar is refused if the adapter or live model
 uses the loop design.
 
-The `blap` and `blap_message_readout` modes use schema v2 unless iRou or sink17 is enabled.
-Schema v3 also records the descriptor width and sink head geometry. The loader checks the
-control shapes and precision against the safetensors headers before it allocates them. Bias controls and untied
-attention without router control use schema v1. An ordinary LoRA adapter has no loop sidecar.
+With a single P1 visit, bias controls and untied attention without router control use schema v1;
+BLAP uses v2, or v3 with iRou or sink17. Schema v3 records the descriptor width and sink head
+geometry. Repeated P1 visits use v4, which records `middle_pass_repeats` and the physical cache
+offsets. The loader checks the control shapes and precision against the safetensors headers before
+it allocates them. An ordinary LoRA adapter has no loop sidecar.
 
 For generation, use `load_loop_adapter` from `competition/broadsheet/loop_adapter.py` with the local
 unmerged directory and the saved backend and precision settings. It rebuilds the pinned base and loop
