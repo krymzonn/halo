@@ -14,7 +14,8 @@ import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
-from halo.models.families.inkling2_loop_routing import condition_loop_logits, loop_frame, resolve_loop_pass
+from halo.models.families.inkling2_loop_frame import loop_frame, loop_sink_logits, record_loop_sink_mass
+from halo.models.families.inkling2_loop_routing import condition_loop_logits, resolve_loop_pass
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
 from halo.models.segment_markers import positions_restart
@@ -45,6 +46,37 @@ def _router_forward(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, to
     weights = scores.gather(1, indices)
     weights = weights / (weights.sum(dim=-1, keepdim=True) + _TOPK_WEIGHT_NORM_EPS)
     return logits, weights * self.routed_scaling_factor, indices
+
+
+def _loop_eager_attention_forward(upstream):
+    """Read the tagged query's sink column before eager attention casts or drops the key probabilities."""
+
+    @functools.wraps(upstream)
+    def forward(
+        module, query, key, value, attention_mask, scaling, dropout=0.0, position_bias=None, sinks=None, **kwargs
+    ):
+        owner = getattr(module, "_inkling_sink_owner", None)
+        if owner is None:
+            return upstream(
+                module, query, key, value, attention_mask, scaling, dropout, position_bias, sinks, **kwargs
+            )
+        if sinks is None:
+            raise ValueError("Inkling loop sink conditioning requires a sink logit for each head and query")
+        key = inkling2_loop_modeling.repeat_kv(key, module.num_key_value_groups)
+        value = inkling2_loop_modeling.repeat_kv(value, module.num_key_value_groups)
+        scores = torch.matmul(query, key.transpose(2, 3)) * scaling
+        if position_bias is not None:
+            scores = scores + position_bias
+        if attention_mask is not None:
+            scores = scores + attention_mask
+        sinks = loop_sink_logits(owner, sinks)
+        probabilities = F.softmax(torch.cat([scores, sinks], dim=-1).float(), dim=-1)
+        record_loop_sink_mass(owner, probabilities[..., -1])
+        weights = F.dropout(probabilities[..., :-1].to(query.dtype), p=dropout, training=module.training)
+        out = torch.matmul(weights, value)
+        return out.transpose(1, 2).contiguous(), weights
+
+    return forward
 
 
 def _block_attention_residual_forward(self, block_states, partial_block_states):
@@ -290,6 +322,18 @@ def _dynamic_short_convolution_forward(upstream):
 
 
 _CONVOLUTION_PARAMETERS = ("self", "hidden_states", "dynamic_input", "cache", "conv_mask", "cache_offset", "kwargs")
+_EAGER_PARAMETERS = (
+    "module",
+    "query",
+    "key",
+    "value",
+    "attention_mask",
+    "scaling",
+    "dropout",
+    "position_bias",
+    "sinks",
+    "kwargs",
+)
 _LOOP_DECODER_PARAMETERS = (
     "self",
     "hidden_states",
@@ -362,6 +406,8 @@ def apply_inkling2_patches() -> None:
     message_residual = inkling2_loop_modeling.Inkling2LoopMessageAttentionResidual
     message_gate = inkling2_loop_modeling.Inkling2LoopMessageGate
     if message_residual.forward is not _message_attention_residual_forward:
+        eager = inkling2_loop_modeling.eager_attention_forward
+        verify_upstream_parameters(eager, _EAGER_PARAMETERS, "_loop_eager_attention_forward")
         verify_upstream_parameters(
             message_residual.forward,
             ("self", "block_states", "partial_block_states", "loop_layer_idx"),
@@ -374,6 +420,7 @@ def apply_inkling2_patches() -> None:
         ("SlidingDecoderLayer", "FullDecoderLayer", *_LOOP_DECODERS),
     )
     if message_residual.forward is not _message_attention_residual_forward:
+        inkling2_loop_modeling.eager_attention_forward = _loop_eager_attention_forward(eager)
         patch_layer_forward(message_residual, _message_attention_residual_forward)
         patch_layer_forward(message_gate, _message_gate_forward)
     # A later pass hands each looped layer its messages as an fp32 positional input, which one process keeps fp32. The

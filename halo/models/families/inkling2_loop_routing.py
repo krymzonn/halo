@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal, get_args
 
@@ -17,15 +15,20 @@ from transformers.models.inkling2_loop.modeling_inkling2_loop import (
     Inkling2LoopSlidingLoopDecoderLayer,
 )
 
+from halo.models.families.inkling2_loop_frame import LoopFrame as LoopFrame
+from halo.models.families.inkling2_loop_frame import loop_frame as loop_frame
+from halo.models.families.inkling2_loop_frame import require_loop_frame
 from halo.models.introspection.config_access import text_config
 from halo.models.introspection.module_tree import backbone_with_layers, decoder_layers
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS, INKLING2_LOOP
 
 LoopRouterMode = Literal["off", "pass_bias", "message_readout", "blap", "blap_message_readout"]
+LoopRouterOption = Literal[LoopRouterMode, "blap_irou", "blap_sink17", "blap_irou_sink17"]
 BLAP_MODES = ("blap", "blap_message_readout")
 MESSAGE_READOUT_MODES = ("message_readout", "blap_message_readout")
 READOUT_RANK = 8
+IROU_DIM = 64
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,11 @@ class Inkling2LoopDesign:
     blap_rank: int | None = None
     blap_late_layers: tuple[int, ...] = ()
     blap_late_rank: int | None = None
+    irou: bool = False
+    irou_dim: int = IROU_DIM
+    sink17: bool = False
+    sink_heads: int = 0
+    sink_groups: int = 0
 
     @property
     def readout_rank(self) -> int | None:
@@ -72,8 +80,19 @@ def validate_message_readout_layers(layers: Sequence[int]) -> tuple[int, ...]:
     return _validate_layer_indices("message_readout_layers", layers)
 
 
+def _router_preset(option: LoopRouterOption) -> tuple[LoopRouterMode, bool, bool]:
+    """Expand a training recipe's router choice into the canonical checkpoint mode and flags."""
+    if option == "blap_irou":
+        return "blap", True, False
+    if option == "blap_sink17":
+        return "blap", False, True
+    if option == "blap_irou_sink17":
+        return "blap", True, True
+    return option, False, False
+
+
 def validate_loop_router_options(
-    router_mode: LoopRouterMode,
+    router_mode: LoopRouterOption,
     *,
     message_readout_layers: Sequence[int] | None,
     blap_rank: int | None,
@@ -81,6 +100,7 @@ def validate_loop_router_options(
     blap_late_layers: Sequence[int] | None,
 ) -> tuple[tuple[int, ...] | None, tuple[int, ...] | None]:
     """Validate mode-specific options and return supplied layer indices in ascending order."""
+    router_mode, _, _ = _router_preset(router_mode)
     if message_readout_layers is not None:
         if router_mode not in MESSAGE_READOUT_MODES:
             raise ValueError(
@@ -101,19 +121,31 @@ def validate_loop_router_options(
 def resolve_inkling2_loop_design(
     model: nn.Module,
     *,
-    router_mode: LoopRouterMode = "off",
+    router_mode: LoopRouterOption = "off",
     tied_pass_control: bool = False,
     message_readout_layers: Sequence[int] | None = None,
     blap_rank: int | None = None,
     blap_late_rank: int | None = None,
     blap_late_layers: Sequence[int] | None = None,
     untied_loop_attn_lora: bool = False,
+    irou: bool = False,
+    irou_dim: int = IROU_DIM,
+    sink17: bool = False,
 ) -> Inkling2LoopDesign | None:
     """Resolve the experiment against the loaded text stack; return None for the off design."""
-    if router_mode not in get_args(LoopRouterMode):
+    if router_mode not in get_args(LoopRouterOption):
         raise ValueError(f"Unknown inkling2_loop_router: {router_mode!r}")
     if type(tied_pass_control) is not bool or type(untied_loop_attn_lora) is not bool:
         raise ValueError("tied_pass_control and untied_loop_attn_lora must be booleans")
+    if type(irou) is not bool or type(sink17) is not bool:
+        raise ValueError("irou and sink17 must be booleans")
+    router_mode, preset_irou, preset_sink17 = _router_preset(router_mode)
+    irou = irou or preset_irou
+    sink17 = sink17 or preset_sink17
+    if (irou or sink17) and router_mode not in BLAP_MODES:
+        raise ValueError("irou and sink17 require a BLAP router")
+    if type(irou_dim) is not int or irou_dim <= 0 or (not irou and irou_dim != IROU_DIM):
+        raise ValueError("irou_dim must be positive and a nondefault width requires irou")
     readout_layers, late_layers = validate_loop_router_options(
         router_mode,
         message_readout_layers=message_readout_layers,
@@ -140,6 +172,14 @@ def resolve_inkling2_loop_design(
     eps = text.rms_norm_eps
     if not 0 < eps < math.inf:
         raise ValueError("Inkling-2-Mini loop experiments require a positive finite rms_norm_eps")
+    sink_heads = sink_groups = 0
+    if sink17:
+        attention = layers[end - 1].self_attn
+        if attention.is_sliding:
+            raise ValueError("sink17 requires full attention at the final physical core layer")
+        sink_heads, sink_groups = attention.num_heads, attention.num_key_value_heads
+        if sink_groups <= 0 or sink_heads <= 0 or sink_heads % sink_groups:
+            raise ValueError("sink17 requires equally sized GQA groups")
 
     last_four = tuple(range(max(start, end - 4), end))
     if router_mode in MESSAGE_READOUT_MODES and readout_layers is None:
@@ -171,6 +211,11 @@ def resolve_inkling2_loop_design(
         blap_rank=blap_rank,
         blap_late_layers=late_layers or (),
         blap_late_rank=blap_late_rank,
+        irou=irou,
+        irou_dim=irou_dim,
+        sink17=sink17,
+        sink_heads=sink_heads,
+        sink_groups=sink_groups,
     )
 
 
@@ -205,6 +250,37 @@ def add_loop_delta(logits: torch.Tensor, delta: torch.Tensor) -> torch.Tensor:
     return _AddLoopDelta.apply(logits, delta)
 
 
+class IterativeRouter(nn.Module):
+    """One soft read of layer-local expert descriptors; shared by all visits to this layer."""
+
+    def __init__(self, experts: int, width: int, *, device: torch.device):
+        super().__init__()
+        self.expert_descriptors = nn.Parameter(torch.empty(experts, width, dtype=torch.float32, device=device))
+        nn.init.normal_(self.expert_descriptors, std=0.02)
+        self.refine = nn.Linear(width, experts, bias=False, dtype=torch.float32, device=device)
+        nn.init.zeros_(self.refine.weight)
+
+    def forward(self, logits: torch.Tensor) -> torch.Tensor:
+        summary = logits.softmax(-1) @ self.expert_descriptors
+        return add_loop_delta(logits, self.refine(summary))
+
+
+@torch.no_grad()
+def irou_diagnostics(
+    z1: torch.Tensor, z2: torch.Tensor, correction: torch.Tensor, top_k: int = 8
+) -> dict[str, torch.Tensor]:
+    """Measure changed top-k sets and per-token logit shifts from an IterativeRouter forward hook."""
+    before, after = ((z.sigmoid() + correction).topk(top_k, dim=-1, sorted=False).indices for z in (z1, z2))
+    retained = (before.unsqueeze(-1) == after.unsqueeze(-2)).any(-1)
+    norms = torch.linalg.vector_norm(z2 - z1, dim=-1)
+    return {
+        "token_flip_rate": (~retained.all(-1)).float().mean(),
+        "id_flip_rate": (~retained).float().mean(),
+        "mean_delta_l2": norms.mean(),
+        "max_delta_l2": norms.max(),
+    }
+
+
 class LoopRouterControl(nn.Module):
     def __init__(
         self, design: Inkling2LoopDesign, *, device: torch.device, read_message: bool, layer_rank: int | None = None
@@ -215,6 +291,7 @@ class LoopRouterControl(nn.Module):
         self.hidden_size = design.hidden_size
         self.num_experts = design.num_experts
         self.eps = design.rms_norm_eps
+        self.irou = self.sink_offset = self.sink_to_router = None
         self.pass_bias = None
         if design.router_mode in ("pass_bias", "message_readout"):
             self.pass_bias = nn.Parameter(torch.zeros(rows, self.num_experts, device=device, dtype=torch.float32))
@@ -242,6 +319,7 @@ class LoopRouterControl(nn.Module):
         messages: torch.Tensor | None,
         *,
         router_input: torch.Tensor | None = None,
+        sink_mass: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if logits.ndim != 2 or logits.shape[-1] != self.num_experts:
             raise ValueError("Inkling loop router logits must have shape [tokens, experts]")
@@ -262,39 +340,18 @@ class LoopRouterControl(nn.Module):
                 if message.shape[0] != logits.shape[0]:
                     raise ValueError("Inkling loop MLP message and router logits have different token counts")
                 delta = delta + self.message_up(self.message_down(self._normalize(message)))
-        return add_loop_delta(logits, delta)
+            logits = add_loop_delta(logits, delta)
+            if self.irou is not None:
+                logits = self.irou(logits)
+            if self.sink_to_router is not None:
+                if sink_mass is None or sink_mass.shape != (logits.shape[0], self.sink_to_router.in_features):
+                    raise ValueError("sink17 requires the current attention's grouped sink mass for every token")
+                logits = add_loop_delta(logits, self.sink_to_router(sink_mass))
+            return logits
 
     def _normalize(self, inputs: torch.Tensor) -> torch.Tensor:
         inputs = inputs.float()
         return inputs * torch.rsqrt(inputs.square().mean(-1, keepdim=True) + self.eps)
-
-
-@dataclass(frozen=True)
-class LoopFrame:
-    owner_key: int
-    p: int
-    mlp_message: torch.Tensor | None
-    control: nn.Module | None
-
-
-_active_loop_frame: ContextVar[LoopFrame | None] = ContextVar("inkling2_loop_frame", default=None)
-
-
-@contextmanager
-def loop_frame(owner_key: int, p: int, mlp_message: torch.Tensor | None, control: nn.Module | None):
-    """Bind the pass and its message to one decoder invocation, including recompute."""
-    token = _active_loop_frame.set(LoopFrame(owner_key, p, mlp_message, control))
-    try:
-        yield
-    finally:
-        _active_loop_frame.reset(token)
-
-
-def _require_frame(owner_key: int) -> LoopFrame:
-    frame = _active_loop_frame.get()
-    if frame is None or frame.owner_key != owner_key:
-        raise RuntimeError("Inkling loop router or attention called outside its owning decoder invocation")
-    return frame
 
 
 def condition_loop_logits(
@@ -304,10 +361,12 @@ def condition_loop_logits(
     owner_key = getattr(gate, "_inkling_loop_owner", None)
     if owner_key is None:
         return logits
-    frame = _require_frame(owner_key)
+    frame = require_loop_frame(owner_key)
     if frame.control is None:
         return logits
-    return frame.control(logits, pass_idx=frame.p, messages=frame.mlp_message, router_input=router_input)
+    return frame.control(
+        logits, pass_idx=frame.p, messages=frame.mlp_message, router_input=router_input, sink_mass=frame.sink_mass
+    )
 
 
 class LoopPassLinear(nn.Module):
@@ -325,7 +384,7 @@ class LoopPassLinear(nn.Module):
             self.by_pass.append(alias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.by_pass[_require_frame(self._inkling_loop_owner).p](x)
+        return self.by_pass[require_loop_frame(self._inkling_loop_owner).p](x)
 
 
 def verify_loop_attention_aliases(model: nn.Module) -> None:
@@ -360,6 +419,9 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
         blap_late_rank=design.blap_late_rank,
         blap_late_layers=design.blap_late_layers or None,
         untied_loop_attn_lora=design.untied_loop_attn_lora,
+        irou=design.irou,
+        irou_dim=design.irou_dim,
+        sink17=design.sink17,
     )
     if design != resolved:
         raise ValueError("Inkling-2-Mini loop design does not match the loaded model")
@@ -408,6 +470,22 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
             for projection, linear in projections:
                 linear.requires_grad_(False)
                 projection.linear = LoopPassLinear(linear, owner)
+        # Draw extensions after all existing controls so the BLAP factors match a same-seed control arm.
+        for index, layer, gate, _ in core:
+            if design.irou and index >= design.core_end - 4:
+                layer.loop_router_control.irou = IterativeRouter(
+                    design.num_experts, design.irou_dim, device=gate.weight.device
+                )
+            if design.sink17 and index == design.core_end - 1:
+                layer.self_attn._inkling_sink_owner = id(layer)
+                control = layer.loop_router_control
+                control.sink_offset = nn.Parameter(
+                    torch.zeros(design.num_passes, design.sink_heads, device=gate.weight.device, dtype=torch.float32)
+                )
+                control.sink_to_router = nn.Linear(
+                    design.sink_groups, design.num_experts, bias=False, device=gate.weight.device, dtype=torch.float32
+                )
+                nn.init.zeros_(control.sink_to_router.weight)
     model._inkling_loop_design = design
     if design.untied_loop_attn_lora:
         verify_loop_attention_aliases(model)

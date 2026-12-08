@@ -24,6 +24,11 @@ from halo.models.attention.inkling2_relative_flex import (
 )
 from halo.models.attention.selection import _TOOLKIT_ATTENTION_REGISTRARS, resolve_attn_implementation
 from halo.models.families.inkling2 import UPSTREAM_GET_RELATIVE_DISTANCE, apply_inkling2_patches
+from halo.models.families.inkling2_loop_frame import loop_frame
+from halo.models.families.inkling2_loop_routing import (
+    apply_inkling2_loop_routing,
+    resolve_inkling2_loop_design,
+)
 from halo.models.introspection.loops import layer_passes
 from halo.models.moe.family_specs import MOE_FAMILY_SPECS, find_moe_family_spec
 from tests.common.composite_rows import composite_model_and_rows
@@ -318,6 +323,74 @@ def test_generation_decodes_on_the_eager_attention():
     assert torch.equal(flex, eager)
     prefill = [(kernel._MIN_ROW_LENGTH,) * 2] * (2 * model.config.num_hidden_layers)
     assert calls == prefill, "the prefill alone runs the compiled kernel, each row padded past one tile"
+
+
+def test_sink17_mass_and_gradient_match_the_dense_sink_column(monkeypatch):
+    model = _model(family="inkling2_loop_text")
+    design = resolve_inkling2_loop_design(model, router_mode="blap", sink17=True)
+    apply_inkling2_loop_routing(model, design)
+    layer = model.model.layers[design.core_end - 1]
+    attention, control = layer.self_attn, layer.loop_router_control
+    heads, groups, dim = attention.num_heads, attention.num_key_value_heads, attention.head_dim
+    positions = _packed_positions((5, 4))
+    valid = torch.tensor([[0, 1, 1, 1, 1, 1, 1, 0, 1]])
+    length, extent = positions.numel(), 3
+    query = torch.randn(1, heads, length, dim, requires_grad=True)
+    key = torch.randn(1, groups, length, dim)
+    # All-one values expose the exact visible mass separately on every query head.
+    value = torch.ones_like(key)
+    relative = torch.randn(1, heads, length, extent)
+    sinks = torch.randn(1, heads, length, 1)
+    # The visible share rounds to 1 in fp32 here; the sink column still has nonzero probability.
+    sinks[:, : heads // groups, -1] = -30
+    with torch.no_grad():
+        control.sink_offset.normal_()
+    p = 2
+    weights = query @ key.repeat_interleave(heads // groups, 1).transpose(-1, -2) * attention.scaling
+    distance = torch.arange(length)[:, None] - torch.arange(length)[None, :]
+    dense_bias = relative.gather(-1, distance.clamp(0, extent - 1).expand_as(weights)).masked_fill(
+        distance >= extent, 0
+    )
+    keep = _dense_reference(positions, valid, None, 1, length)
+    dense_mask = torch.zeros_like(keep, dtype=torch.float32).masked_fill(~keep, -torch.inf).unsqueeze(1)
+    logits = torch.cat([weights + dense_bias + dense_mask, sinks + control.sink_offset[p].view(1, -1, 1, 1)], -1)
+    expected = logits.softmax(-1)[..., -1]
+    grouped = expected.reshape(1, groups, -1, length).mean(2).transpose(1, 2).reshape(length, groups)
+    monkeypatch.setattr(kernel, "_compiled_block_mask", create_block_mask)
+    with loop_frame(layer._inkling_loop_owner, p, None, control) as frame, kernel_on_cpu():
+        out, _ = kernel.inkling2_relative_flex_attention(
+            attention,
+            query,
+            key,
+            value,
+            valid,
+            attention.scaling,
+            position_bias=relative,
+            sinks=sinks,
+            position_ids=positions,
+        )
+    torch.testing.assert_close(1 - out[..., 0].transpose(1, 2), expected)
+    torch.testing.assert_close(frame.sink_mass, grouped)
+    torch.testing.assert_close(frame.sink_mass[-1, 0], grouped[-1, 0], rtol=1e-5, atol=0)
+    for actual, reference in zip(
+        torch.autograd.grad(frame.sink_mass.sum(), (query, control.sink_offset)),
+        torch.autograd.grad(grouped.sum(), (query, control.sink_offset)),
+        strict=True,
+    ):
+        torch.testing.assert_close(actual, reference)
+    with loop_frame(layer._inkling_loop_owner, p, None, control) as decode:
+        out, _ = kernel.inkling2_relative_flex_attention(
+            attention,
+            query[:, :, -1:],
+            key,
+            value,
+            dense_mask[:, :, -1:],
+            attention.scaling,
+            position_bias=dense_bias[:, :, -1:],
+            sinks=sinks[:, :, -1:],
+        )
+    torch.testing.assert_close(1 - out[..., 0].transpose(1, 2), expected[:, :, -1:])
+    torch.testing.assert_close(decode.sink_mass, grouped[-1:], rtol=1e-5, atol=0)
 
 
 def _train_only_output_projections(model) -> None:

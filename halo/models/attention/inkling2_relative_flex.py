@@ -15,6 +15,8 @@ from torch.nn.attention.flex_attention import AuxRequest, BlockMask, create_bloc
 from transformers.masking_utils import ALL_MASK_ATTENTION_FUNCTIONS, eager_mask, flash_attention_mask
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
+from halo.models.families.inkling2_loop_frame import loop_sink_logits, record_loop_sink_mass
+
 logger = logging.getLogger(__name__)
 
 INKLING2_RELATIVE_FLEX = "inkling2_relative_flex"
@@ -164,8 +166,10 @@ def inkling2_relative_flex_attention(
             module, query, key, value, attention_mask, scaling, dropout=dropout, **kwargs
         )
     batch, _, length, _ = query.shape
+    sink_owner = getattr(module, "_inkling_sink_owner", None)
     if key.shape[2] != length:
-        return inkling2_modeling.eager_attention_forward(
+        modeling = inkling2_modeling if sink_owner is None else inkling2_loop_modeling
+        return modeling.eager_attention_forward(
             module,
             query,
             key,
@@ -228,9 +232,14 @@ def inkling2_relative_flex_attention(
             normalizers.append(aux.lse)
     out = torch.cat(outputs)[:, :, :length]
     lse = torch.cat(normalizers)[:, :, :length]
-    # A query with no key in reach has lse -inf, so a zero share: it attends to the sink alone, as on the eager path.
-    sink_share = torch.sigmoid(lse - sinks.squeeze(-1).float())
-    out = (out.float() * sink_share.unsqueeze(-1)).to(query.dtype)
+    # A query with no key in reach has lse -inf: it attends to the sink alone.
+    if sink_owner is not None:
+        sinks = loop_sink_logits(sink_owner, sinks)
+    gap = lse - sinks.squeeze(-1).float()
+    if sink_owner is not None:
+        # Subtracting the keys' share from one would lose small sink probabilities.
+        record_loop_sink_mass(sink_owner, torch.sigmoid(-gap))
+    out = (out.float() * torch.sigmoid(gap).unsqueeze(-1)).to(query.dtype)
     return out.transpose(1, 2).contiguous(), None
 
 

@@ -10,6 +10,7 @@ import subprocess
 import sys
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -55,12 +56,14 @@ from halo.model_loading.dtype import cast_parameters_to_run_dtype
 from halo.model_loading.finalization import finalize_loaded_model
 from halo.model_loading.parallel.peft_setup import build_peft_config
 from halo.models.families.inkling2 import apply_inkling2_patches
+from halo.models.families.inkling2_loop_frame import loop_frame
 from halo.models.families.inkling2_loop_routing import (
+    IterativeRouter,
     LoopPassLinear,
     LoopRouterControl,
     add_loop_delta,
     apply_inkling2_loop_routing,
-    loop_frame,
+    irou_diagnostics,
     resolve_inkling2_loop_design,
     resolve_loop_pass,
 )
@@ -847,6 +850,50 @@ def test_release_geometry_and_fp32_control_parameters(mode, parameter_count):
     assert sum(parameter.numel() for parameter in parameters) == parameter_count
 
 
+@pytest.mark.parametrize(
+    ("irou", "sink17", "expected"), [(True, False, 65_536), (False, True, 1_096), (True, True, 66_632)]
+)
+def test_late_controls_release_parameter_delta(irou, sink17, expected):
+    with torch.device("meta"):
+        model = tiny_family_model(
+            TINY_MOE_FAMILIES["inkling2_loop_text"],
+            overrides={
+                "num_hidden_layers": 24,
+                "loop_layer_index_start": 6,
+                "loop_layer_index_end": 18,
+                "n_layers_per_attn_res_block": 6,
+                "hidden_size": 2304,
+                "n_routed_experts": 128,
+                "num_attention_heads": 24,
+                "num_key_value_heads": 8,
+            },
+        )
+    design = resolve_inkling2_loop_design(model, router_mode="blap", blap_late_rank=16, irou=irou, sink17=sink17)
+    for layer in _layers(model):
+        layer.mlp.gate.to_empty(device="cpu")
+    apply_inkling2_loop_routing(model, design)
+    parameters = []
+    for i in range(6, 18):
+        control = _layers(model)[i].loop_router_control
+        assert isinstance(control.irou, IterativeRouter) == (irou and i >= 14)
+        assert (control.sink_offset is not None) == (sink17 and i == 17)
+        parameters.extend(control.parameters())
+    assert all(p.requires_grad and p.dtype == torch.float32 for p in parameters)
+    assert sum(p.numel() for p in parameters) - 344_064 == expected
+
+
+def test_irou_diagnostics_count_corrected_expert_sets_not_positions():
+    z1 = torch.tensor([[3, 2, -2, -3], [3, 2, 1, 0]], dtype=torch.float32)
+    z2 = torch.tensor([[2, 3, -2, -3], [0, -1, 2, 3]], dtype=torch.float32)
+    correction = torch.tensor([0, 0, 0.18, 0])
+    stats = irou_diagnostics(z1, z2, correction, top_k=2)
+    assert stats["token_flip_rate"].item() == 0.5
+    assert stats["id_flip_rate"].item() == 0.25
+    norms = torch.tensor([2.0, 28.0]).sqrt()
+    torch.testing.assert_close(stats["mean_delta_l2"], norms.mean())
+    torch.testing.assert_close(stats["max_delta_l2"], norms.max())
+
+
 def _perturb(model):
     generator = torch.Generator().manual_seed(23)
     with torch.no_grad():
@@ -1053,8 +1100,18 @@ def test_loop_adapter_refuses_unreplayed_top_k_before_loading(source, pristine_c
         assert training.model_init_kwargs == override
 
 
-def test_model_setup_installs_configured_blap_ranks(pristine_checkpoint, monkeypatch, tmp_path):
-    model = _model_arguments("E_blap_m2")
+@pytest.mark.parametrize(
+    ("option", "irou", "sink17"),
+    [
+        ("blap_message_readout", False, False),
+        ("blap_irou", True, False),
+        ("blap_sink17", False, True),
+        ("blap_irou_sink17", True, True),
+    ],
+)
+def test_model_setup_installs_configured_blap_ranks(pristine_checkpoint, monkeypatch, tmp_path, option, irou, sink17):
+    arm = "E_blap_m2" if option == "blap_message_readout" else "E_blap"
+    model = replace(_model_arguments(arm), inkling2_loop_router=option)
     model.model_name_or_path = str(pristine_checkpoint)
     model.blap_rank, model.blap_late_rank, model.blap_late_layers = 3, 5, [START + 1]
     base = _tiny()
@@ -1064,7 +1121,10 @@ def test_model_setup_installs_configured_blap_ranks(pristine_checkpoint, monkeyp
     training = SFTConfig(output_dir=str(tmp_path), use_cpu=True, bf16=False, use_liger_kernel=False)
     script = SFTScriptArguments(dataset="unused", assistant_message_template="<a>")
     loaded, _ = model_setup.load_model_and_tokenizer(context, training, model, script)
-    assert [layer.loop_router_control.slope_down.out_features for layer in _layers(loaded)[START:END]] == [3, 5, 3, 3]
+    controls = [layer.loop_router_control for layer in _layers(loaded)[START:END]]
+    assert [control.slope_down.out_features for control in controls] == [3, 5, 3, 3]
+    assert all((control.irou is not None) == irou for control in controls)
+    assert (controls[-1].sink_offset is not None) == sink17
 
 
 @pytest.mark.parametrize("parallelism", [None, SimpleNamespace()], ids=["no-config", "missing-control-lr"])

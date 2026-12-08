@@ -190,6 +190,24 @@ across passes and an up projection for each pass. It runs in fp32 on every core 
 `blap_message_readout` adds the same message readout on selected layers and later passes. In these
 two modes `tied_pass_control` shares the up projection across passes.
 
+`resolve_inkling2_loop_design` accepts two optional BLAP controls. With `irou=True`,
+L14–17 each read a layer-local table of expert descriptors with `softmax(logits)` and
+add a linear projection of that summary to the logits. The table and projection are
+shared across passes; only the projection starts at zero. With `sink17=True`, L17
+adds one offset per pass and query head to its sink logit. Its router adds a shared
+projection of the mean sink probability per KV group after any iRou refinement.
+Both sink parameters start at zero. Flex obtains the probability from the visible-key
+normalizer; eager uses the sink column before dropout or casting. The layer still
+dispatches once and uses its existing cache slots. The corresponding training recipe choices
+are `blap_irou`, `blap_sink17` and `blap_irou_sink17`; use the same choice to resume.
+
+For route diagnostics, attach a forward hook to a layer's `loop_router_control.irou`.
+Pass the hook's `inputs[0]`, `output` and the gate's `e_score_correction_bias` to
+`irou_diagnostics` (use the gate's `top_k` for non-release configs). It reports the
+fraction of tokens whose top-k set changed, the fraction of selected IDs replaced,
+and the mean and maximum per-token L2 logit change. These measure the refinement
+alone, before any sink readout.
+
 The bias and all control up projections start at zero, preserving the base routing at step 0.
 Include `mlp.gate` in `lora_modules_to_save` for loop adapters and `loop_router_control` for any
 enabled router mode.

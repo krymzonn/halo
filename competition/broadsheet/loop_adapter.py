@@ -23,7 +23,12 @@ from transformers.utils import CONFIG_NAME
 
 from halo.checkpoint.adapters import find_adapter_weight_file, read_adapter_config
 from halo.checkpoint.format import SAFETENSORS_INDEX_FILE, WHOLE_MODEL_WEIGHT_FILES
-from halo.checkpoint.loop_routing import get_loop_fixture_identity, read_loop_routing_manifest, stamp_loop_routing_run
+from halo.checkpoint.loop_routing import (
+    get_loop_fixture_identity,
+    read_loop_routing_manifest,
+    stamp_loop_routing_run,
+    verify_loop_adapter_design,
+)
 from halo.checkpoint.parallel.adapters import live_adapter_tensors, restore_adapters
 from halo.checkpoint.reading import resolve_checkpoint_weights
 from halo.checkpoint.weights_source import (
@@ -44,6 +49,7 @@ from halo.model_loading.parallel.model_source import resolve_model_source
 from halo.model_loading.parallel.peft_setup import verify_inkling2_loop_peft_wrap
 from halo.model_loading.tokenizer_setup import sync_special_token_id
 from halo.models.families.inkling2_loop_routing import (
+    IROU_DIM,
     apply_inkling2_loop_routing,
     get_inkling2_loop_design,
     resolve_inkling2_loop_design,
@@ -236,9 +242,13 @@ def _load_adapter(model, spec, *, dtype, use_grouped_gemm, pristine=None):
             blap_late_rank=manifest.get("blap_late_rank"),
             blap_late_layers=manifest.get("blap_late_layers"),
             untied_loop_attn_lora=manifest["untied_loop_attn_lora"],
+            irou=manifest.get("irou", False),
+            irou_dim=manifest.get("irou_dim", IROU_DIM),
+            sink17=manifest.get("sink17", False),
         )
-        apply_inkling2_loop_routing(model, design)
         stamp_loop_routing_run(model, use_grouped_gemm=use_grouped_gemm, dtype=dtype)
+        verify_loop_adapter_design(adapter_dir, model, manifest, design)
+        apply_inkling2_loop_routing(model, design)
 
     config = LoraConfig.from_pretrained(adapter_dir)
     if pristine is not None:

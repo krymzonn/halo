@@ -115,7 +115,7 @@ These `ModelArguments` fields configure [Inkling-2-Mini loop adapters](../models
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `inkling2_loop_router` | `"off" \| "pass_bias" \| "message_readout" \| "blap" \| "blap_message_readout"` | `"off"` | Choose a core-layer pass bias or low-rank slope, with an optional message readout. |
+| `inkling2_loop_router` | `"off" \| "pass_bias" \| "message_readout" \| "blap" \| "blap_message_readout" \| "blap_irou" \| "blap_sink17" \| "blap_irou_sink17"` | `"off"` | Choose a core-layer pass bias or low-rank slope. The late BLAP presets enable descriptor refinement (width 64), sink conditioning, or both. |
 | `tied_pass_control` | `bool` | `false` | Share the bias or slope up projection across passes of each core layer. Requires a router mode other than `off`. |
 | `message_readout_layers` | `list[int] \| None` | `None` | Unique zero-based physical core layer indices. `None` selects up to the last four core layers (14–17 on the release). An explicit list must be nonempty and requires `message_readout` or `blap_message_readout`. |
 | `blap_rank` | `int \| None` | `None` | Positive rank shared by core layers outside `blap_late_layers`. `None` resolves to 8. Requires `blap` or `blap_message_readout` if set. |

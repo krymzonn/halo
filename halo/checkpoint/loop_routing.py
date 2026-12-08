@@ -22,8 +22,10 @@ from halo.checkpoint.format import ADAPTER_CONFIG_FILE, ADAPTER_SAFETENSORS_FILE
 from halo.checkpoint.weights_source import weights_read_at, weights_read_from
 from halo.models.families.inkling2_loop_routing import (
     BLAP_MODES,
+    IROU_DIM,
     MESSAGE_READOUT_MODES,
     READOUT_RANK,
+    Inkling2LoopDesign,
     LoopRouterMode,
     get_inkling2_loop_design,
 )
@@ -32,10 +34,11 @@ from halo.models.moe.family_specs import INKLING2_ATTENTION_LINEARS, INKLING2_LO
 
 LOOP_ROUTING_MANIFEST_FILE = "router_design.json"
 _SCHEMA = 1
-_IMPLEMENTATION = "halo-inkling2-loop-routing-v1"
 _BLAP_SCHEMA = 2
-_BLAP_IMPLEMENTATION = "halo-inkling2-loop-routing-v2"
+_BLAP_CONTROL_SCHEMA = 3
+_IMPLEMENTATION_PREFIX = "halo-inkling2-loop-routing-v"
 _BLAP_FIELDS = frozenset({"blap_layers", "blap_rank", "blap_late_layers", "blap_late_rank"})
+_BLAP_CONTROL_FIELDS = frozenset({"irou", "irou_dim", "sink17", "sink_heads", "sink_groups"})
 _RUN_ATTR = "_inkling_loop_checkpoint_run"
 _HUB_COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -138,24 +141,30 @@ def _base_identity(base_model) -> tuple[str, str | None, str | None]:
     return name, revision, None
 
 
-def _live_manifest_fields(base_model) -> dict:
-    design = get_inkling2_loop_design(base_model)
+def _live_manifest_fields(base_model, design: Inkling2LoopDesign | None) -> dict:
+    if design is None:
+        raise ValueError("An Inkling 2 loop adapter manifest requires a resolved loop design.")
     run = getattr(base_model, _RUN_ATTR, None)
     if run is None:
         raise ValueError("Inkling 2 loop adapter requires stamp_loop_routing_run after loading the base.")
     name, revision, fixture = _base_identity(base_model)
     fields = asdict(design)
+    schema = _SCHEMA
     if design.router_mode in BLAP_MODES:
-        schema, implementation = _BLAP_SCHEMA, _BLAP_IMPLEMENTATION
+        schema = _BLAP_SCHEMA
         fields["blap_layers"] = list(design.blap_layers)
         fields["blap_late_layers"] = list(design.blap_late_layers)
     else:
-        schema, implementation = _SCHEMA, _IMPLEMENTATION
         for key in _BLAP_FIELDS:
+            del fields[key]
+    if design.irou or design.sink17:
+        schema = _BLAP_CONTROL_SCHEMA
+    else:
+        for key in _BLAP_CONTROL_FIELDS:
             del fields[key]
     return {
         "schema": schema,
-        "halo_implementation": implementation,
+        "halo_implementation": f"{_IMPLEMENTATION_PREFIX}{schema}",
         **fields,
         "message_readout_layers": list(design.message_readout_layers),
         "cache_offsets": list(design.cache_offsets),
@@ -171,12 +180,13 @@ def _live_manifest_fields(base_model) -> dict:
 
 def _validate_manifest_fields(manifest: dict, where: Path) -> None:
     schema = manifest.get("schema") if isinstance(manifest, dict) else None
-    if type(schema) is not int or schema not in (_SCHEMA, _BLAP_SCHEMA):
+    if type(schema) is not int or schema not in (_SCHEMA, _BLAP_SCHEMA, _BLAP_CONTROL_SCHEMA):
         raise ValueError(f"{where} does not describe a supported Inkling 2 loop adapter schema/implementation.")
-    blap = schema == _BLAP_SCHEMA
+    blap = schema != _SCHEMA
     expected_fields = _MANIFEST_FIELDS | _BLAP_FIELDS if blap else _MANIFEST_FIELDS
-    implementation = _BLAP_IMPLEMENTATION if blap else _IMPLEMENTATION
-    if manifest.keys() != expected_fields or manifest["halo_implementation"] != implementation:
+    if schema == _BLAP_CONTROL_SCHEMA:
+        expected_fields |= _BLAP_CONTROL_FIELDS
+    if manifest.keys() != expected_fields or manifest["halo_implementation"] != f"{_IMPLEMENTATION_PREFIX}{schema}":
         raise ValueError(f"{where} does not describe a supported Inkling 2 loop adapter schema/implementation.")
     for fields, kind in ((_STRING_FIELDS, str), (_INT_FIELDS, int), (_BOOL_FIELDS, bool), (_DIGEST_FIELDS, str)):
         for field in fields:
@@ -247,6 +257,20 @@ def _validate_manifest_fields(manifest: dict, where: Path) -> None:
             if type(manifest[field]) is not int or manifest[field] <= 0:
                 raise ValueError(f"Invalid {field} in {where}: expected a positive integer.")
 
+    if schema == _BLAP_CONTROL_SCHEMA:
+        irou, sink17 = manifest["irou"], manifest["sink17"]
+        if type(irou) is not bool or type(sink17) is not bool or not (irou or sink17):
+            raise ValueError(f"Invalid irou or sink17 in {where}: expected boolean flags with at least one enabled.")
+        dim = manifest["irou_dim"]
+        if type(dim) is not int or dim <= 0 or (not irou and dim != IROU_DIM):
+            raise ValueError(f"Invalid irou_dim in {where}: expected a positive integer or its default with irou off.")
+        for field in ("sink_heads", "sink_groups"):
+            value = manifest[field]
+            if type(value) is not int or (value <= 0 if sink17 else value != 0):
+                raise ValueError(f"Invalid {field} in {where}: expected a positive count with sink17, zero otherwise.")
+        if sink17 and manifest["sink_heads"] % manifest["sink_groups"]:
+            raise ValueError(f"Invalid sink_groups in {where}: sink_heads must be divisible by sink_groups.")
+
 
 def _adapter_digest(path: str | Path) -> str:
     with open(path, "rb") as handle:
@@ -273,7 +297,7 @@ def _verify_control_payload(manifest: dict, keys: tuple[str, ...], path: str) ->
         if not manifest["core_start"] <= index < manifest["core_end"] or manifest["router_mode"] == "off":
             continue
         prefix = key.removesuffix("mlp.gate.weight") + "loop_router_control."
-        if manifest["schema"] == _BLAP_SCHEMA:
+        if manifest["router_mode"] in BLAP_MODES:
             rank = manifest["blap_late_rank"] if index in manifest["blap_late_layers"] else manifest["blap_rank"]
             expected[prefix + "slope_down.weight"] = (rank, hidden)
             expected[prefix + "slope_up"] = (rows, experts, rank)
@@ -282,10 +306,16 @@ def _verify_control_payload(manifest: dict, keys: tuple[str, ...], path: str) ->
         if index in manifest["message_readout_layers"]:
             expected[prefix + "message_down.weight"] = (manifest["readout_rank"], hidden)
             expected[prefix + "message_up.weight"] = (experts, manifest["readout_rank"])
+        if manifest.get("irou") and index >= manifest["core_end"] - 4:
+            expected[prefix + "irou.expert_descriptors"] = (experts, manifest["irou_dim"])
+            expected[prefix + "irou.refine.weight"] = (experts, manifest["irou_dim"])
+        if manifest.get("sink17") and index == manifest["core_end"] - 1:
+            expected[prefix + "sink_offset"] = (manifest["num_passes"], manifest["sink_heads"])
+            expected[prefix + "sink_to_router.weight"] = (experts, manifest["sink_groups"])
     actual = {key for key in keys if is_loop_control_key(key)}
     if actual != expected.keys():
         raise ValueError(
-            f"{path} disagrees with the saved router_mode or message_readout_layers: "
+            f"{path} disagrees with the saved router_mode, message_readout_layers, irou or sink17: "
             f"missing {sorted(expected.keys() - actual)}, unexpected {sorted(actual - expected.keys())}."
         )
     with safe_open(path, framework="pt") as handle:
@@ -340,7 +370,7 @@ def write_loop_routing_manifest(adapter_dir: str, base_model) -> None:
     where = Path(adapter_dir) / LOOP_ROUTING_MANIFEST_FILE
     path = _safetensors_path(adapter_dir)
     manifest = {
-        **_live_manifest_fields(base_model),
+        **_live_manifest_fields(base_model, get_inkling2_loop_design(base_model)),
         "adapter_config_sha256": _adapter_digest(where.with_name(ADAPTER_CONFIG_FILE)),
         "adapter_weights_sha256": _adapter_digest(path),
     }
@@ -376,6 +406,19 @@ def read_loop_routing_manifest(
     return manifest
 
 
+def verify_loop_adapter_design(
+    adapter_dir: str, base_model, manifest: dict, design: Inkling2LoopDesign | None
+) -> None:
+    """Compare a resolved or installed design and its stamped base against a verified manifest."""
+    differing = [
+        f"{field}: saved {manifest.get(field)!r}, live {value!r}"
+        for field, value in _live_manifest_fields(base_model, design).items()
+        if not (field == "base_model" and manifest["fixture_identity"] is not None) and manifest.get(field) != value
+    ]
+    if differing:
+        raise ValueError(f"Loop routing design mismatch at {adapter_dir} ({'; '.join(differing)}).")
+
+
 def verify_loop_adapter_base(adapter_dir: str, base_model, manifest: dict | None, *, require_base: bool) -> None:
     """Verify the live loop design and base, and the PEFT base of a strict initializer without a manifest."""
     design = get_inkling2_loop_design(base_model)
@@ -385,14 +428,7 @@ def verify_loop_adapter_base(adapter_dir: str, base_model, manifest: dict | None
             f"same installed design, including its {LOOP_ROUTING_MANIFEST_FILE}, or both have it off."
         )
     if manifest is not None:
-        differing = [
-            f"{field}: saved {manifest.get(field)!r}, live {value!r}"
-            for field, value in _live_manifest_fields(base_model).items()
-            if not (field == "base_model" and manifest["fixture_identity"] is not None)
-            and manifest.get(field) != value
-        ]
-        if differing:
-            raise ValueError(f"Loop routing design mismatch at {adapter_dir} ({'; '.join(differing)}).")
+        verify_loop_adapter_design(adapter_dir, base_model, manifest, design)
     elif require_base:
         config = read_adapter_config(adapter_dir)
         name, revision, fixture = _base_identity(base_model)

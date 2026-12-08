@@ -19,7 +19,7 @@ from halo.config_validation import (
 from halo.configs.parser import is_null_string
 from halo.env import torch_trace_dir
 from halo.model_loading.tokenizer_backend import TokenizerBackend
-from halo.models.families.inkling2_loop_routing import LoopRouterMode, validate_loop_router_options
+from halo.models.families.inkling2_loop_routing import LoopRouterOption, validate_loop_router_options
 from halo.models.moe.balancing import BalancingMode
 
 _DEFAULT_PROJECT = "default-project"
@@ -112,12 +112,13 @@ class ModelArguments(ModelConfig):
         default=False,
         metadata={"help": "Trust the checkpoint's remote modeling and tokenizer code when loading it."},
     )
-    inkling2_loop_router: LoopRouterMode = field(
+    inkling2_loop_router: LoopRouterOption = field(
         default="off",
         metadata={
             "help": "Inkling-2-Mini LoRA only: train a per-pass router bias ('pass_bias') or low-rank slope ('blap'). "
             "'message_readout' and 'blap_message_readout' also project the previous pass's MLP message "
-            "into the router logits. 'off' keeps the stock router."
+            "into the router logits. BLAP also accepts 'blap_irou', 'blap_sink17' or 'blap_irou_sink17'. "
+            "'off' keeps the stock router."
         },
     )
     tied_pass_control: bool = field(
@@ -160,7 +161,7 @@ class ModelArguments(ModelConfig):
 
     def _validate_inkling2_loop_arguments(self) -> None:
         mode = self.inkling2_loop_router
-        choices = get_args(LoopRouterMode)
+        choices = get_args(LoopRouterOption)
         if mode not in choices:
             raise ValueError(f"inkling2_loop_router must be one of {choices}, got {mode!r}.")
         for field_name in ("tied_pass_control", "untied_loop_attn_lora"):
