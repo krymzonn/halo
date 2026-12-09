@@ -16,15 +16,18 @@ class LoopFrame:
     mlp_message: torch.Tensor | None
     control: nn.Module | None
     sink_mass: torch.Tensor | None = None
+    visit: int | None = None
 
 
 _active_loop_frame: ContextVar[LoopFrame | None] = ContextVar("inkling2_loop_frame", default=None)
 
 
 @contextmanager
-def loop_frame(owner_key: int, p: int, mlp_message: torch.Tensor | None, control: nn.Module | None):
+def loop_frame(
+    owner_key: int, p: int, mlp_message: torch.Tensor | None, control: nn.Module | None, *, visit: int | None = None
+):
     """Bind the pass and its message to one decoder invocation, including recompute."""
-    frame = LoopFrame(owner_key, p, mlp_message, control)
+    frame = LoopFrame(owner_key, p, mlp_message, control, visit=visit)
     token = _active_loop_frame.set(frame)
     try:
         yield frame
@@ -84,8 +87,15 @@ def loop_message_states(message_input, block_states, partial_block_states, loop_
         return frame.states
     states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
     if blending:
+        if frame.alpha.ndim == 2 and frame.alpha.shape[1] != states.shape[-2]:
+            raise ValueError(
+                f"per_block_middle_pass_alpha has {frame.alpha.shape[1]} gates for {states.shape[-2]} message blocks"
+            )
         frame.source_visit += 1
         if frame.source_visit >= 2:
-            states = torch.lerp(frame.states, states, frame.alpha[frame.source_visit - 2])
+            alpha = frame.alpha[frame.source_visit - 2]
+            if alpha.ndim:
+                alpha = alpha.unsqueeze(-1)  # Broadcast each block gate over tokens and hidden channels.
+            states = torch.lerp(frame.states, states, alpha)
         frame.states = states
     return states

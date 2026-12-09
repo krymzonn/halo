@@ -58,6 +58,11 @@ class Inkling2LoopDesign:
     sink_heads: int = 0
     sink_groups: int = 0
     middle_pass_repeats: int = 1
+    per_block_middle_pass_alpha: bool = False
+    subpass_blap: bool = False
+    num_message_blocks: int = 0
+    irou_layers: tuple[int, ...] = ()
+    sink_layers: tuple[int, ...] = ()
 
     @property
     def readout_rank(self) -> int | None:
@@ -138,6 +143,10 @@ def resolve_inkling2_loop_design(
     irou_dim: int = IROU_DIM,
     sink17: bool = False,
     middle_pass_repeats: int = 1,
+    per_block_middle_pass_alpha: bool = False,
+    subpass_blap: bool = False,
+    irou_layers: Sequence[int] | None = None,
+    sink_layers: Sequence[int] | None = None,
 ) -> Inkling2LoopDesign | None:
     """Resolve the experiment against the loaded text stack; return None for the off design."""
     if router_mode not in get_args(LoopRouterOption):
@@ -146,9 +155,15 @@ def resolve_inkling2_loop_design(
         raise ValueError("tied_pass_control and untied_loop_attn_lora must be booleans")
     if type(irou) is not bool or type(sink17) is not bool:
         raise ValueError("irou and sink17 must be booleans")
+    if type(per_block_middle_pass_alpha) is not bool or type(subpass_blap) is not bool:
+        raise ValueError("per_block_middle_pass_alpha and subpass_blap must be booleans")
     router_mode, preset_irou, preset_sink17 = _router_preset(router_mode)
-    irou = irou or preset_irou
-    sink17 = sink17 or preset_sink17
+    if irou_layers is not None:
+        irou_layers = _validate_layer_indices("irou_layers", irou_layers)
+    if sink_layers is not None:
+        sink_layers = _validate_layer_indices("sink_layers", sink_layers)
+    irou = irou or preset_irou or irou_layers is not None
+    sink17 = sink17 or preset_sink17 or sink_layers is not None
     if (irou or sink17) and router_mode not in BLAP_MODES:
         raise ValueError("irou and sink17 require a BLAP router")
     if type(irou_dim) is not int or irou_dim <= 0 or (not irou and irou_dim != IROU_DIM):
@@ -161,6 +176,10 @@ def resolve_inkling2_loop_design(
         blap_late_layers=blap_late_layers,
         middle_pass_repeats=middle_pass_repeats,
     )
+    if (per_block_middle_pass_alpha or subpass_blap) and middle_pass_repeats == 1:
+        raise ValueError("per_block_middle_pass_alpha and subpass_blap require middle_pass_repeats > 1")
+    if subpass_blap and router_mode not in BLAP_MODES:
+        raise ValueError("subpass_blap requires a BLAP router")
     if router_mode == "off":
         if tied_pass_control:
             raise ValueError("tied_pass_control requires an enabled Inkling-2-Mini loop router")
@@ -192,16 +211,9 @@ def resolve_inkling2_loop_design(
     eps = text.rms_norm_eps
     if not 0 < eps < math.inf:
         raise ValueError("Inkling-2-Mini loop experiments require a positive finite rms_norm_eps")
-    sink_heads = sink_groups = 0
-    if sink17:
-        attention = layers[end - 1].self_attn
-        if attention.is_sliding:
-            raise ValueError("sink17 requires full attention at the final physical core layer")
-        sink_heads, sink_groups = attention.num_heads, attention.num_key_value_heads
-        if sink_groups <= 0 or sink_heads <= 0 or sink_heads % sink_groups:
-            raise ValueError("sink17 requires equally sized GQA groups")
-
     last_four = tuple(range(max(start, end - 4), end))
+    irou_layers = irou_layers or (last_four if irou else ())
+    sink_layers = sink_layers or ((end - 1,) if sink17 else ())
     if router_mode in MESSAGE_READOUT_MODES and readout_layers is None:
         readout_layers = last_four
     blap_layers = ()
@@ -210,9 +222,30 @@ def resolve_inkling2_loop_design(
         blap_rank = blap_rank or 8
         blap_late_rank = blap_late_rank or blap_rank
         late_layers = late_layers or last_four
-    for field, indices in (("message_readout_layers", readout_layers), ("blap_late_layers", late_layers)):
+    for field, indices in (
+        ("message_readout_layers", readout_layers),
+        ("blap_late_layers", late_layers),
+        ("irou_layers", irou_layers),
+        ("sink_layers", sink_layers),
+    ):
         if indices is not None and any(not start <= index < end for index in indices):
             raise ValueError(f"{field} must name distinct physical layer indices in [{start}, {end})")
+
+    sink_heads = sink_groups = 0
+    for index in sink_layers:
+        attention = layers[index].self_attn
+        if attention.is_sliding:
+            raise ValueError(f"sink17/sink_layers requires full attention at physical core layer {index}")
+        heads, groups = attention.num_heads, attention.num_key_value_heads
+        if groups <= 0 or heads <= 0 or heads % groups:
+            raise ValueError(f"sink17/sink_layers requires equally sized GQA groups at layer {index}")
+        if sink_heads and (heads, groups) != (sink_heads, sink_groups):
+            raise ValueError("sink_layers requires matching query-head and KV-group counts across selected layers")
+        sink_heads, sink_groups = heads, groups
+    num_message_blocks = 0
+    if per_block_middle_pass_alpha:
+        # The text loop skips the first core boundary in its previous-block slice, then appends the partial state.
+        num_message_blocks = max(1, sum(layer.is_block_boundary for layer in layers[start:end]))
 
     return Inkling2LoopDesign(
         model_type=config.model_type,
@@ -237,6 +270,11 @@ def resolve_inkling2_loop_design(
         sink17=sink17,
         sink_heads=sink_heads,
         sink_groups=sink_groups,
+        per_block_middle_pass_alpha=per_block_middle_pass_alpha,
+        subpass_blap=subpass_blap,
+        num_message_blocks=num_message_blocks,
+        irou_layers=irou_layers,
+        sink_layers=sink_layers,
     )
 
 
@@ -316,12 +354,16 @@ class LoopRouterControl(nn.Module):
         self.pass_bias = None
         if design.router_mode in ("pass_bias", "message_readout"):
             self.pass_bias = nn.Parameter(torch.zeros(rows, self.num_experts, device=device, dtype=torch.float32))
-        self.slope_down = self.slope_up = None
+        self.slope_down = self.slope_up = self.subpass_slope_up = None
         if layer_rank is not None:
             self.slope_down = nn.Linear(self.hidden_size, layer_rank, bias=False, device=device, dtype=torch.float32)
             self.slope_up = nn.Parameter(
                 torch.zeros(rows, self.num_experts, layer_rank, device=device, dtype=torch.float32)
             )
+            if design.subpass_blap:
+                self.subpass_slope_up = nn.Parameter(
+                    self.slope_up.new_zeros((design.middle_pass_repeats - 1, layer_rank, self.num_experts))
+                )
         self.message_down = self.message_up = None
         if read_message:
             self.message_down = nn.Linear(
@@ -341,6 +383,7 @@ class LoopRouterControl(nn.Module):
         *,
         router_input: torch.Tensor | None = None,
         sink_mass: torch.Tensor | None = None,
+        visit: int | None = None,
     ) -> torch.Tensor:
         if logits.ndim != 2 or logits.shape[-1] != self.num_experts:
             raise ValueError("Inkling loop router logits must have shape [tokens, experts]")
@@ -351,7 +394,15 @@ class LoopRouterControl(nn.Module):
             if self.slope_down is not None:
                 if router_input is None or router_input.shape != (logits.shape[0], self.hidden_size):
                     raise ValueError("Inkling BLAP requires router_input with shape [tokens, hidden_size]")
-                delta = F.linear(self.slope_down(self._normalize(router_input)), self.slope_up[row])
+                slope_up = self.slope_up[row]
+                if self.subpass_slope_up is not None and pass_idx == 1:
+                    if visit is None or not 1 <= visit <= self.subpass_slope_up.shape[0] + 1:
+                        raise ValueError("subpass_blap requires the physical middle visit index")
+                    if visit > 1:
+                        # Keep slope_up's row-major GEMV in one-token decode, including at zero residual.
+                        residual = self.subpass_slope_up[visit - 2].T.contiguous()
+                        slope_up = add_loop_delta(slope_up, residual)
+                delta = F.linear(self.slope_down(self._normalize(router_input)), slope_up)
             else:
                 delta = self.pass_bias[row]
                 if delta.dtype != torch.float32 or delta.device != logits.device:
@@ -388,7 +439,12 @@ def condition_loop_logits(
     if frame.control is None:
         return logits
     return frame.control(
-        logits, pass_idx=frame.p, messages=frame.mlp_message, router_input=router_input, sink_mass=frame.sink_mass
+        logits,
+        pass_idx=frame.p,
+        messages=frame.mlp_message,
+        router_input=router_input,
+        sink_mass=frame.sink_mass,
+        visit=frame.visit,
     )
 
 
@@ -446,6 +502,10 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
         irou_dim=design.irou_dim,
         sink17=design.sink17,
         middle_pass_repeats=design.middle_pass_repeats,
+        per_block_middle_pass_alpha=design.per_block_middle_pass_alpha,
+        subpass_blap=design.subpass_blap,
+        irou_layers=design.irou_layers or None,
+        sink_layers=design.sink_layers or None,
     )
     if design != resolved:
         raise ValueError("Inkling-2-Mini loop design does not match the loaded model")
@@ -494,28 +554,32 @@ def apply_inkling2_loop_routing(model: nn.Module, design: Inkling2LoopDesign | N
                     layer_rank=rank,
                 )
                 if blend:
-                    layer.loop_router_control.middle_pass_alpha = nn.Parameter(
-                        torch.zeros(design.middle_pass_repeats - 1, device=gate.weight.device, dtype=torch.float32)
-                    )
+                    shape = (design.middle_pass_repeats - 1,)
+                    if design.per_block_middle_pass_alpha:
+                        shape += (design.num_message_blocks,)
+                    alpha = torch.zeros(shape, device=gate.weight.device, dtype=torch.float32)
+                    layer.loop_router_control.middle_pass_alpha = nn.Parameter(alpha)
             for projection, linear in projections:
                 linear.requires_grad_(False)
                 projection.linear = LoopPassLinear(linear, owner)
-        # Draw extensions after all existing controls so the BLAP factors match a same-seed control arm.
-        for index, layer, gate, _ in core:
-            if design.irou and index >= design.core_end - 4:
-                layer.loop_router_control.irou = IterativeRouter(
-                    design.num_experts, design.irou_dim, device=gate.weight.device
-                )
-            if design.sink17 and index == design.core_end - 1:
-                layer.self_attn._inkling_sink_owner = id(layer)
-                control = layer.loop_router_control
-                control.sink_offset = nn.Parameter(
-                    torch.zeros(LOOP_ADAPTER_PASSES, design.sink_heads, device=gate.weight.device, dtype=torch.float32)
-                )
-                control.sink_to_router = nn.Linear(
-                    design.sink_groups, design.num_experts, bias=False, device=gate.weight.device, dtype=torch.float32
-                )
-                nn.init.zeros_(control.sink_to_router.weight)
+        # Draw the legacy late descriptors before any extra sites so adding earlier layers preserves their seed.
+        for index in sorted(design.irou_layers, key=lambda i: i < design.core_end - 4):
+            layer = layers[index]
+            layer.loop_router_control.irou = IterativeRouter(
+                design.num_experts, design.irou_dim, device=layer.mlp.gate.weight.device
+            )
+        for index in design.sink_layers:
+            layer = layers[index]
+            layer.self_attn._inkling_sink_owner = id(layer)
+            control = layer.loop_router_control
+            device = layer.mlp.gate.weight.device
+            control.sink_offset = nn.Parameter(
+                torch.zeros(LOOP_ADAPTER_PASSES, design.sink_heads, device=device, dtype=torch.float32)
+            )
+            control.sink_to_router = nn.Linear(
+                design.sink_groups, design.num_experts, bias=False, device=device, dtype=torch.float32
+            )
+            nn.init.zeros_(control.sink_to_router.weight)
     if design.untied_loop_attn_lora:
         verify_loop_attention_aliases(model)
     text_config(model.config).loop_num_passes = design.num_passes

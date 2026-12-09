@@ -190,16 +190,20 @@ across passes and an up projection for each pass. It runs in fp32 on every core 
 `blap_message_readout` adds the same message readout on selected layers and later passes. In these
 two modes `tied_pass_control` shares the up projection across passes.
 
-`resolve_inkling2_loop_design` accepts two optional BLAP controls. With `irou=True`,
-L14–17 each read a layer-local table of expert descriptors with `softmax(logits)` and
+`resolve_inkling2_loop_design` accepts two optional layer lists. `irou_layers`
+selects the physical core layers that read a layer-local table of expert descriptors with `softmax(logits)` and
 add a linear projection of that summary to the logits. The table and projection are
-shared across passes; only the projection starts at zero. With `sink17=True`, L17
-adds one offset per pass and query head to its sink logit. Its router adds a shared
+shared across passes; only the projection starts at zero. `sink_layers` selects
+full-attention core layers with matching query-head and KV-group counts. Each
+adds one offset per adapter bank and query head to its sink logit. Its router adds a shared
 projection of the mean sink probability per KV group after any iRou refinement.
 Both sink parameters start at zero. Flex obtains the probability from the visible-key
 normalizer; eager uses the sink column before dropout or casting. The layer still
-dispatches once and uses its existing cache slots. The corresponding training recipe choices
-are `blap_irou`, `blap_sink17` and `blap_irou_sink17`; use the same choice to resume.
+dispatches once and uses its existing cache slots. Without explicit lists, `irou=True`
+selects the last four core layers (Mini L14–17) and `sink17=True` selects the last one
+(L17). The training recipe presets `blap_irou`, `blap_sink17` and `blap_irou_sink17`
+use these placements. To include both global core layers in the Python design,
+pass `irou_layers=(11, 14, 15, 16, 17)` and `sink_layers=(11, 17)`.
 
 For route diagnostics, attach a forward hook to a layer's `loop_router_control.irou`.
 Pass the hook's `inputs[0]`, `output` and the gate's `e_score_correction_bias` to
@@ -220,12 +224,21 @@ Layers outside the core keep ordinary attention LoRA. Keep efficiency metrics of
 LoRA: the FLOPs estimator counts all three adapter leaves at every core visit.
 
 `middle_pass_repeats: N` runs P0, then P1 `N` times, then P2. Every extra P1 uses P1's
-attention and routing weights and writes its own KV and convolution histories. Before the
+attention and base routing weights and writes its own KV and convolution histories. Before the
 next pass reads messages, a scalar blends the extra visit's block and hidden states into the
 previous message source. At zero initialization the following pass sees exactly the original
 P1 states. The first P1 trains the shared weights even while this coefficient is zero.
 Repeats require zero attention and LoRA dropout. On Mini, a second P1 adds 12 layer calls
 per forward (60 instead of 48).
+
+For repeated P1 visits, the design resolver accepts `per_block_middle_pass_alpha=True`
+to blend each message-source block independently before normalization and message attention.
+Mini exposes two blocks: the completed first core block and the final partial state.
+The four Q/K/V/MLP queries attend to that same source. `subpass_blap=True` adds a
+zero-initialized fp32 `[N−1, rank, experts]` residual to each core layer's BLAP
+up projection. Extra visit `k` uses the P1 weight plus the transpose of residual
+`k`; the down projection stays shared. A zero blend blocks the candidate's
+loss gradient; opening the blend lets the corresponding residual learn.
 
 For unmerged generation and training reloads, use the
 [loop adapter checkpoint path](../reference/checkpoints.md#inkling-2-mini-loop-adapter-checkpoints).

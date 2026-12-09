@@ -217,7 +217,7 @@ def _decoder_layer_forward(upstream):
                 if messages.shape != (*hidden.shape[:-1], 4, hidden.shape[-1]) or messages.device != hidden.device:
                     raise ValueError("Inkling loop message shape/device does not match this decoder call")
                 mlp_message = messages.select(-2, 3)
-            with loop_frame(owner, p, mlp_message, getattr(self, "loop_router_control", None)):
+            with loop_frame(owner, p, mlp_message, getattr(self, "loop_router_control", None), visit=visit):
                 return upstream(self, *args, **kwargs)
         finally:
             for convolution in convolutions:

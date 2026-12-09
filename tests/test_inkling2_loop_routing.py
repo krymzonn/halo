@@ -1533,6 +1533,155 @@ def test_v2_manifest_rejects_mismatched_fields_and_payload(pristine_checkpoint, 
         )
 
 
+@pytest.mark.parametrize(
+    ("mode", "repeats", "per_block", "sink_layers"),
+    [
+        pytest.param("blap", 1, False, [START], id="custom-placement"),
+        pytest.param("off", 3, True, [], id="alpha-only"),
+        pytest.param("blap", 2, False, [], id="subpass-only"),
+        pytest.param("blap", 3, True, [START, END - 1], id="all-controls"),
+    ],
+)
+@torch.no_grad()
+def test_v5_roundtrip(mode, repeats, per_block, sink_layers, tmp_path, monkeypatch):
+    pristine = tmp_path / "pristine"
+    layer_types = ["hybrid" if i in (START, END - 1) else "hybrid_sliding" for i in range(DEPTH)]
+    _tiny(layer_types=layer_types).save_pretrained(pristine)
+    word_level_tokenizer(("question", "yes", "no")).save_pretrained(pristine)
+    base = _load_base(pristine, "native", monkeypatch)
+    blap = mode == "blap"
+    untied = blap and repeats > 1
+    irou_layers = [START + 1] if sink_layers else []
+    design = resolve_inkling2_loop_design(
+        base,
+        router_mode=mode,
+        middle_pass_repeats=repeats,
+        per_block_middle_pass_alpha=per_block,
+        subpass_blap=blap and repeats > 1,
+        irou_layers=irou_layers or None,
+        sink_layers=sink_layers or None,
+        untied_loop_attn_lora=untied,
+        **(BLAP_OPTIONS if blap else {}),
+    )
+    apply_inkling2_loop_routing(base, design)
+    args = replace(
+        _model_arguments("E_blap" if blap else "B"),
+        middle_pass_repeats=repeats,
+        untied_loop_attn_lora=untied,
+        lora_modules_to_save=["mlp.gate", "loop_router_control"],
+        lora_dropout=0.125 if repeats == 1 else 0.0,
+    )
+    model = get_peft_model(base, build_peft_config(base, args), autocast_adapter_dtype=False).eval()
+    ids = _ids()
+    initial = model(input_ids=ids, use_cache=False).logits
+    live = live_adapter_tensors(model)
+    rng = torch.Generator().manual_seed(35)
+    for key, tensor in live.items():
+        if ".loop_router_control." in key:
+            tensor.normal_(std=0.1, generator=rng)
+    expected = model(input_ids=ids, use_cache=False).logits
+    assert not torch.equal(initial, expected)
+
+    directory = tmp_path / "adapter"
+    save_peft_adapters(save_context(model), str(directory))
+    manifest = read_loop_adapter(directory).manifest
+    assert manifest["schema"] == 5 and manifest["middle_pass_repeats"] == repeats
+    assert manifest["per_block_middle_pass_alpha"] is per_block
+    assert manifest["num_message_blocks"] == (2 if per_block else 0)
+    assert manifest["subpass_blap"] is (blap and repeats > 1)
+    assert manifest["irou_layers"] == irou_layers and manifest["sink_layers"] == sink_layers
+    restored, _ = load_loop_adapter(
+        directory, device="cpu", dtype=torch.float32, attn_implementation="eager", use_grouped_gemm=False
+    )
+    rebuilt = live_adapter_tensors(restored)
+    saved = load_file(directory / ADAPTER_SAFETENSORS_FILE)
+    assert rebuilt.keys() == saved.keys() == live.keys()
+    for key, tensor in rebuilt.items():
+        _assert_bytes(saved[key], live[key])
+        _assert_bytes(tensor, live[key])
+    _assert_bytes(restored(input_ids=ids, use_cache=False).logits, expected)
+    _assert_cached_generation(restored, _read_generation(model))
+
+
+@pytest.mark.parametrize("repeats", [1, 3])
+def test_v5_rejects_inconsistent_manifest_and_payload(pristine_checkpoint, monkeypatch, tmp_path, repeats, subtests):
+    base = _load_base(pristine_checkpoint, "native", monkeypatch)
+    design = resolve_inkling2_loop_design(
+        base,
+        router_mode="blap",
+        untied_loop_attn_lora=True,
+        irou_layers=[START],
+        sink17=True,
+        middle_pass_repeats=repeats,
+        subpass_blap=repeats > 1,
+        per_block_middle_pass_alpha=repeats > 1,
+        **BLAP_OPTIONS,
+    )
+    apply_inkling2_loop_routing(base, design)
+    save_peft_adapters(save_context(_wrap(base, "E_blap")), str(tmp_path))
+    manifest = read_loop_adapter(tmp_path).manifest
+    assert manifest["schema"] == 5 and manifest["middle_pass_repeats"] == repeats
+    assert manifest["irou_layers"] == [START] and manifest["sink_layers"] == [END - 1]
+    manifest_path = tmp_path / LOOP_ROUTING_MANIFEST_FILE
+    manifest_path.write_text(json.dumps({k: v for k, v in manifest.items() if k != "sink_layers"}))
+    with pytest.raises(ValueError, match="schema"):
+        read_loop_adapter(tmp_path)
+    cases = [
+        ({"subpass_blap": 1}, "subpass_blap"),
+        ({"per_block_middle_pass_alpha": 0}, "per_block_middle_pass_alpha"),
+        ({"num_message_blocks": True}, "num_message_blocks"),
+        ({"irou_layers": []}, "irou_layers"),
+        ({"irou_layers": [START, START]}, "irou_layers"),
+        ({"irou_layers": [END, START]}, "irou_layers"),
+        ({"sink_layers": [False]}, "sink_layers"),
+        ({"sink_layers": [END - 1, START]}, "sink_layers"),
+        ({"irou_layers": [START + 1]}, r"missing.*irou"),
+        ({"sink_layers": [START]}, r"missing.*sink"),
+    ]
+    if repeats == 1:
+        cases.extend(
+            [
+                ({"per_block_middle_pass_alpha": True}, "per_block_middle_pass_alpha"),
+                ({"subpass_blap": True}, "subpass_blap"),
+                ({"num_message_blocks": 1}, "num_message_blocks"),
+                ({"irou_layers": list(range(START, END))}, "legacy schema"),
+            ]
+        )
+    else:
+        cases.extend(
+            [
+                ({"num_message_blocks": 0}, "num_message_blocks"),
+                ({"num_message_blocks": 1}, r"middle_pass_alpha.*shape"),
+                ({"subpass_blap": False}, r"unexpected.*subpass_slope_up"),
+            ]
+        )
+    for changes, reason in cases:
+        with subtests.test(changes=changes):
+            manifest_path.write_text(json.dumps(manifest | changes))
+            with pytest.raises(ValueError, match=reason):
+                read_loop_adapter(tmp_path)
+
+    if repeats > 1:
+        weights = tmp_path / ADAPTER_SAFETENSORS_FILE
+        saved = load_file(weights)
+        alpha = next(k for k in saved if k.endswith(".middle_pass_alpha"))
+        slope = next(k for k in saved if k.endswith(f".layers.{END - 1}.loop_router_control.subpass_slope_up"))
+        assert saved[alpha].shape == (repeats - 1, 2)
+        assert saved[slope].shape == (repeats - 1, BLAP_OPTIONS["blap_late_rank"], EXPERTS)
+        for key, bad_tensor in (
+            (alpha, saved[alpha][:, 0]),
+            (slope, saved[slope].transpose(1, 2)),
+            (slope, saved[slope].to(torch.bfloat16)),
+        ):
+            with subtests.test(key=key, shape=bad_tensor.shape, dtype=bad_tensor.dtype):
+                replacement = tmp_path / "replacement.safetensors"
+                save_file(saved | {key: bad_tensor.contiguous()}, replacement)
+                replacement.replace(weights)
+                manifest_path.write_text(json.dumps(manifest | {"adapter_weights_sha256": _digest(weights)}))
+                with pytest.raises(ValueError, match=rf"{key} .*requires shape .* and dtype F32"):
+                    read_loop_adapter(tmp_path)
+
+
 def test_strict_restore_refuses_corrupt_adapters_before_copying(pristine_checkpoint, monkeypatch, tmp_path, subtests):
     source = tmp_path / "adapter"
     _train_and_save(pristine_checkpoint, source, "native", monkeypatch)

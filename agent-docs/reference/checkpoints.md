@@ -547,8 +547,11 @@ uses the loop design.
 
 With a single P1 visit, bias controls and untied attention without router control use schema v1;
 BLAP uses v2, or v3 with iRou or sink17. Schema v3 records the descriptor width and sink head
-geometry. Repeated P1 visits use v4, which records `middle_pass_repeats` and the physical cache
-offsets. The loader checks the control shapes and precision against the safetensors headers before
+geometry. Repeated P1 visits with scalar blending and a shared P1 router use v4
+at the default layer placements. It records `middle_pass_repeats` and the physical cache
+offsets. A per-block blend, a subpass BLAP residual, or a nondefault iRou or sink
+placement uses v5, which identifies the active layers and blend geometry. The loader
+checks the control shapes and precision against the safetensors headers before
 it allocates them. An ordinary LoRA adapter has no loop sidecar.
 
 For generation, use `load_loop_adapter` from `competition/broadsheet/loop_adapter.py` with the local

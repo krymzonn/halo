@@ -246,6 +246,10 @@ def _load_adapter(model, spec, *, dtype, use_grouped_gemm, pristine=None):
             irou_dim=manifest.get("irou_dim", IROU_DIM),
             sink17=manifest.get("sink17", False),
             middle_pass_repeats=manifest.get("middle_pass_repeats", 1),
+            per_block_middle_pass_alpha=manifest.get("per_block_middle_pass_alpha", False),
+            subpass_blap=manifest.get("subpass_blap", False),
+            irou_layers=manifest.get("irou_layers") or None,
+            sink_layers=manifest.get("sink_layers") or None,
         )
         stamp_loop_routing_run(model, use_grouped_gemm=use_grouped_gemm, dtype=dtype)
         verify_loop_adapter_design(adapter_dir, model, manifest, design)
