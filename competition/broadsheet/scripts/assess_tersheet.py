@@ -5,14 +5,26 @@ import argparse
 import json
 import re
 import shutil
+import sys
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from broadsheet.syntax import GradeReject
-from broadsheet.worker import InfraError, Worker, diagnostic_warnings
-from tersheet.layout import measure_layout, measure_masthead, pdf_info
-from tersheet.lint import lint_typst, render_declared_figure, split_response
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from competition.broadsheet.scripts.broadsheet.syntax import GradeReject  # noqa: E402
+from competition.broadsheet.scripts.broadsheet.worker import (  # noqa: E402
+    InfraError,
+    Worker,
+    diagnostic_warnings,
+)
+from competition.broadsheet.scripts.tersheet.layout import measure_layout, measure_masthead, pdf_info  # noqa: E402
+from competition.broadsheet.scripts.tersheet.lint import (  # noqa: E402
+    lint_typst,
+    render_declared_figure,
+    split_response,
+)
 
 TEMPLATE = Path(__file__).with_name("tersheet") / "tersheet.typ"
 MAX_COMPLETION_BYTES = 100_000
@@ -23,18 +35,25 @@ class TersheetWorker(Worker):
 
     def preflight(self, font_dirs):
         digest = self.stage_fonts(font_dirs, additional_families=("iosevkaslab", "newcomputermodern"))
-        probe = self.stage / "probe"
-        probe.mkdir()
-        cp = self.run("typst", ["--version"], probe)
-        version = cp.stdout.decode().strip()
-        if cp.returncode or not re.match(r"typst 0\.15\.\d+\b", version):
+        version = self.typst_version()
+        if not re.match(r"typst 0\.15\.\d+\b", version):
             raise InfraError(f"expected Typst 0.15.x, got {version or 'no version'}")
         return {"typst": version, "external_fonts_sha256": digest}
 
     def options(self, work):
-        return ["--root", str(work), "--package-path", str(work / ".packages"),
-                "--package-cache-path", str(work / ".cache"), *self.font_args,
-                "--jobs", "1", "--diagnostic-format", "short"]
+        return [
+            "--root",
+            str(work),
+            "--package-path",
+            str(work / ".packages"),
+            "--package-cache-path",
+            str(work / ".cache"),
+            *self.font_args,
+            "--jobs",
+            "1",
+            "--diagnostic-format",
+            "short",
+        ]
 
     def compile(self, work, artifacts, mode):
         log = artifacts / f"{mode}.log"
@@ -48,8 +67,7 @@ class TersheetWorker(Worker):
             log.write_text(str(error) + "\n", encoding="utf-8")
             return {"status": "failed", "reason": error.code, "log": log.name}
         log.write_bytes(cp.stderr)
-        result = {"status": "rendered", "log": log.name,
-                  "warnings": diagnostic_warnings(cp.stderr)}
+        result = {"status": "rendered", "log": log.name, "warnings": diagnostic_warnings(cp.stderr)}
         if cp.returncode or not (work / pdf).is_file():
             reason = "compiler_error"
             if re.search(rb"^tersheet\.typ:\d+:\d+: error:.*Tersheet overflow:", cp.stderr, re.M):
@@ -65,8 +83,12 @@ class TersheetWorker(Worker):
             regions: query(<tersheet-region>).map(it => it.value),
         )"""
         try:
-            cp = self.run("typst", ["eval", *self.options(work), "--input", "mode=assess",
-                                    "--in", "sheet.typ", expr], work, candidate=True)
+            cp = self.run(
+                "typst",
+                ["eval", *self.options(work), "--input", "mode=assess", "--in", "sheet.typ", expr],
+                work,
+                candidate=True,
+            )
             (artifacts / "metadata.log").write_bytes(cp.stderr)
             if cp.returncode == 0:
                 return json.loads(cp.stdout)
@@ -93,7 +115,7 @@ def _layout_inputs(diagnostics):
     return share, regions
 
 
-def assess(worker, artifacts, completion, *, kos=None, strict_check=False):
+def assess(worker, artifacts, completion, *, kos=None, strict_check=False, template=TEMPLATE, figure_fonts=None):
     if len(completion.encode("utf-8")) > MAX_COMPLETION_BYTES:
         return {"compile": {"status": "unavailable", "reason": "completion_too_large"}}
     findings = []
@@ -101,7 +123,7 @@ def assess(worker, artifacts, completion, *, kos=None, strict_check=False):
         kos, typst, findings = split_response(completion)
     else:
         typst = completion
-    svg, plot_findings = render_declared_figure(kos)
+    svg, plot_findings = render_declared_figure(kos, fonts=figure_fonts)
     findings.extend(plot_findings)
     if typst is not None:
         findings.extend(lint_typst(typst, svg is not None))
@@ -114,7 +136,7 @@ def assess(worker, artifacts, completion, *, kos=None, strict_check=False):
 
     with tempfile.TemporaryDirectory(dir=worker.stage, prefix="render-") as directory:
         work = Path(directory)
-        shutil.copyfile(TEMPLATE, work / "tersheet.typ")
+        shutil.copyfile(template, work / "tersheet.typ")
         (work / "sheet.typ").write_text(typst + "\n", encoding="utf-8")
         for name in ("sheet.typ", "tersheet.typ"):
             shutil.copyfile(work / name, artifacts / name)
@@ -125,6 +147,10 @@ def assess(worker, artifacts, completion, *, kos=None, strict_check=False):
             report["strict_compile"] = worker.compile(work, artifacts, "strict")
             if report["strict_compile"]["status"] == "rendered":
                 shutil.copyfile(work / "strict.pdf", artifacts / "strict.pdf")
+                try:
+                    report["strict_geometry"], _ = pdf_info(worker.run, work, "strict.pdf")
+                except GradeReject as error:
+                    report["strict_geometry_unavailable"] = str(error)
             # Keep the strict-run output unavailable to the assess document.
             (work / "strict.pdf").unlink(missing_ok=True)
         report["compile"] = worker.compile(work, artifacts, "assess")
@@ -134,7 +160,8 @@ def assess(worker, artifacts, completion, *, kos=None, strict_check=False):
         shutil.copyfile(work / "sheet.pdf", artifacts / "sheet.pdf")
 
         try:
-            count, skip = pdf_info(worker.run, work)
+            report["assessment_geometry"], skip = pdf_info(worker.run, work)
+            count = report["assessment_geometry"]["pages"]
             report["pdf_pages"] = count
             # Query the source without granting a read of its previously generated PDF.
             (work / "sheet.pdf").unlink()
@@ -209,11 +236,11 @@ def main():
                     artifacts.mkdir()
                     kos = (_read_text(args.kos) if args.kos else "") if path.suffix == ".typ" else None
                     report = assess(worker, artifacts, completion, kos=kos, strict_check=args.strict_check)
-                    report.update(input=str(path), line=line, id=item_id, finish_reason=finish_reason,
-                                  toolchain=toolchain)
+                    report.update(
+                        input=str(path), line=line, id=item_id, finish_reason=finish_reason, toolchain=toolchain
+                    )
                     report_file = artifacts / "report.json"
-                    report_file.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n",
-                                           encoding="utf-8")
+                    report_file.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
                     index.append(str(report_file))
         if not index:
             raise ValueError("no submissions matched")

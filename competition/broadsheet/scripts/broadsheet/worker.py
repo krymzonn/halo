@@ -43,12 +43,19 @@ def checked_preamble() -> str:
 
 def assemble(preamble: str, title: str, body: str) -> str:
     # Preserve technical tokens (MoEs, A4, v0.5); uppercase ordinary words.
-    title = re.sub(r"\b[\w.]+\b", lambda m: m[0] if (
-        any(c.isdigit() for c in m[0]) or any(c.isupper() for c in m[0][1:])
-    ) else m[0].upper(), title)
-    return (preamble.replace('"DOCUMENT TITLE"', json.dumps(title, ensure_ascii=False), 1)
-            .replace('#let brand-mode   = "footer"', '#let brand-mode   = "none"', 1)
-            + "\n" + body + "\n")
+    title = re.sub(
+        r"\b[\w.]+\b",
+        lambda m: m[0] if (any(c.isdigit() for c in m[0]) or any(c.isupper() for c in m[0][1:])) else m[0].upper(),
+        title,
+    )
+    return (
+        preamble.replace('"DOCUMENT TITLE"', json.dumps(title, ensure_ascii=False), 1).replace(
+            '#let brand-mode   = "footer"', '#let brand-mode   = "none"', 1
+        )
+        + "\n"
+        + body
+        + "\n"
+    )
 
 
 _LIBC = ct.CDLL(None, use_errno=True)
@@ -65,8 +72,7 @@ class _Rule(ct.Structure):
 
 
 class _Filter(ct.Structure):
-    _fields_ = [("code", ct.c_uint16), ("jt", ct.c_uint8), ("jf", ct.c_uint8),
-                ("k", ct.c_uint32)]
+    _fields_ = [("code", ct.c_uint16), ("jt", ct.c_uint8), ("jf", ct.c_uint8), ("k", ct.c_uint32)]
 
 
 class _Program(ct.Structure):
@@ -98,8 +104,14 @@ def _network_filter():
             raise InfraError(f"no Linux sandbox profile for {machine}")
     ld, eq, ge, ret = 0x20, 0x15, 0x35, 0x06
     denied, allow, kill = 0x00050001, 0x7FFF0000, 0x80000000
-    instructions = [(ld, 0, 0, 4), (eq, 1, 0, arch), (ret, 0, 0, kill),
-                    (ld, 0, 0, 0), (ge, 0, 1, 0x40000000), (ret, 0, 0, kill)]
+    instructions = [
+        (ld, 0, 0, 4),
+        (eq, 1, 0, arch),
+        (ret, 0, 0, kill),
+        (ld, 0, 0, 0),
+        (ge, 0, 1, 0x40000000),
+        (ret, 0, 0, kill),
+    ]
     for n in blocked:
         instructions.extend([(eq, 0, 1, n), (ret, 0, 0, denied)])
     instructions.append((ret, 0, 0, allow))
@@ -127,24 +139,36 @@ def _restrict(abi, paths, network):
     if _LIBC.prctl(22, 2, ct.byref(network), 0, 0) != 0:  # PR_SET_SECCOMP
         code = ct.get_errno()
         raise OSError(code, os.strerror(code))
-    for limit, soft, hard in ((resource.RLIMIT_CORE, 0, 0), (resource.RLIMIT_CPU, 8, 9),
-                              (resource.RLIMIT_FSIZE, OUTPUT_LIMIT, OUTPUT_LIMIT),
-                              (resource.RLIMIT_AS, 2 << 30, 2 << 30),
-                              (resource.RLIMIT_NOFILE, 80, 80)):
+    for limit, soft, hard in (
+        (resource.RLIMIT_CORE, 0, 0),
+        (resource.RLIMIT_CPU, 8, 9),
+        (resource.RLIMIT_FSIZE, OUTPUT_LIMIT, OUTPUT_LIMIT),
+        (resource.RLIMIT_AS, 2 << 30, 2 << 30),
+        (resource.RLIMIT_NOFILE, 80, 80),
+    ):
         resource.setrlimit(limit, (soft, hard))
 
 
 def _font_list(override, *, additional_families=()):
     home = Path.home()
     xdg = Path(os.environ.get("XDG_DATA_HOME", str(home / ".local/share")))
-    roots = ([Path(x).expanduser() for x in override] if override else
-             [Path(__file__).with_name("fonts"), xdg / "fonts", home / ".fonts",
-              Path("/usr/local/share/fonts"), Path("/usr/share/fonts")])
+    roots = (
+        [Path(x).expanduser() for x in override]
+        if override
+        else [
+            Path(__file__).with_name("fonts"),
+            xdg / "fonts",
+            home / ".fonts",
+            Path("/usr/local/share/fonts"),
+            Path("/usr/share/fonts"),
+        ]
+    )
     found = {}
     pattern = re.compile(
         r"^(?:libertinusserif|ibmplex(?:sans(?:condensed|cond)?|mono)|gomono(?:nerdfontmono)?)"
         r"(?:-(?:variablefont|regular|italic|bold|bolditalic|text|textitalic|medium|mediumitalic|"
-        r"semibold|semibolditalic|light|lightitalic)|\[|$)", re.I
+        r"semibold|semibolditalic|light|lightitalic)|\[|$)",
+        re.I,
     )
     for root in roots:
         if not root.is_dir():
@@ -212,14 +236,13 @@ def extract_spans(data: bytes, count: int) -> list[Span]:
                 fonts[node.attrib["id"]] = family, int(node.attrib["size"]) / scale
             for node in page.findall("text"):
                 family, size = fonts[node.attrib["font"]]
-                x, y, w, h = (float(node.attrib[k]) / scale for k in
-                              ("left", "top", "width", "height"))
+                x, y, w, h = (float(node.attrib[k]) / scale for k in ("left", "top", "width", "height"))
                 fkey = family.lower().replace(" ", "")
                 # Fontspec sizes are whole zoomed points. These two embedded
                 # families have stable XML line-box/size ratios; the more
                 # precise height distinguishes 7.60pt tint from 7.80pt lists.
                 em = h / 1.14 if "libertinusserif" in fkey else h if "ibmplexsans" in fkey else size
-                if abs(size - em) <= .55 / scale:
+                if abs(size - em) <= 0.55 / scale:
                     size = em
                 text = "".join(node.itertext())
                 if text.strip() and w > 0 and h > 0:
@@ -249,7 +272,11 @@ class Worker:
     def __init__(self, stage: Path):
         if platform.system() != "Linux":
             raise InfraError("grading requires Linux Landlock and seccomp")
-        if os.geteuid() == 0 and not _is_rootless_userns() and os.environ.get("BROADSHEET_ALLOW_CONTAINER_ROOT") != "1":
+        if (
+            os.geteuid() == 0
+            and not _is_rootless_userns()
+            and os.environ.get("BROADSHEET_ALLOW_CONTAINER_ROOT") != "1"
+        ):
             raise InfraError("run the grader as a non-root user")
         self.stage = stage
         self.fonts = stage / "fonts"
@@ -268,30 +295,51 @@ class Worker:
                 raise InfraError(f"missing tool: {name}")
             self.bins[name] = Path(path).resolve()
         # Read-only runtime support, not the repo, HOME, model caches, or /etc.
-        libpaths = {Path(x).resolve() for x in
-                    ("/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib")
-                    if Path(x).is_dir()}
+        libpaths = {
+            Path(x).resolve()
+            for x in ("/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib")
+            if Path(x).is_dir()
+        }
         self.read_paths = [(p, _READ | _EXEC) for p in sorted(libpaths)]
         self.read_paths += [(p, _READ | _EXEC) for p in self.bins.values()]
-        self.read_paths += [(p, _READ) for p in (
-            self.fonts, Path("/etc/ld.so.cache"), Path("/usr/share/poppler"),
-        ) if p.exists()]
+        self.read_paths += [
+            (p, _READ)
+            for p in (
+                self.fonts,
+                Path("/etc/ld.so.cache"),
+                Path("/usr/share/poppler"),
+            )
+            if p.exists()
+        ]
 
     def run(self, name: str, args: list[str], cwd: Path, *, candidate=False) -> subprocess.CompletedProcess:
         paths = [*self.read_paths, (cwd, _SCRATCH)]
-        env = {"LC_ALL": "C.UTF-8", "HOME": str(cwd), "TMPDIR": str(cwd),
-               "SOURCE_DATE_EPOCH": "0", "TZ": "UTC", "RAYON_NUM_THREADS": "1"}
+        env = {
+            "LC_ALL": "C.UTF-8",
+            "HOME": str(cwd),
+            "TMPDIR": str(cwd),
+            "SOURCE_DATE_EPOCH": "0",
+            "TZ": "UTC",
+            "RAYON_NUM_THREADS": "1",
+        }
         argv = [self.bins[name], *args]
         try:
             # Regular anonymous files, not PIPEs: kernel file limits also
             # bound diagnostics/XML output before the controller reads them.
-            with (tempfile.TemporaryFile(dir=cwd) as stdout,
-                  tempfile.TemporaryFile(dir=cwd) as stderr,
-                  subprocess.Popen(
-                      argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                      start_new_session=True,
-                      preexec_fn=lambda: _restrict(self.abi, paths, self.network),
-                  ) as process):
+            with (
+                tempfile.TemporaryFile(dir=cwd) as stdout,
+                tempfile.TemporaryFile(dir=cwd) as stderr,
+                subprocess.Popen(
+                    argv,
+                    cwd=cwd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout,
+                    stderr=stderr,
+                    start_new_session=True,
+                    preexec_fn=lambda: _restrict(self.abi, paths, self.network),
+                ) as process,
+            ):
                 try:
                     rc = process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
@@ -326,6 +374,14 @@ class Worker:
     def font_args(self):
         return ["--ignore-system-fonts", "--font-path", str(self.fonts)]
 
+    def typst_version(self):
+        probe = self.stage / "probe"
+        probe.mkdir(exist_ok=True)
+        cp = self.run("typst", ["--version"], probe)
+        if cp.returncode:
+            raise InfraError("cannot identify Typst version")
+        return cp.stdout.decode().strip()
+
     def stage_fonts(self, override, *, additional_families=()):
         files = _font_list(override, additional_families=additional_families)
         font_hash = sha256()
@@ -339,12 +395,10 @@ class Worker:
 
     def preflight(self, override):
         font_digest = self.stage_fonts(override)
-        work = self.stage / "probe"
-        work.mkdir()
-        cp = self.run("typst", ["--version"], work)
-        version = cp.stdout.decode().strip()
-        if cp.returncode or not re.match(rf"^typst {re.escape(TYPST_VERSION)}\b", version):
+        version = self.typst_version()
+        if not re.match(rf"^typst {re.escape(TYPST_VERSION)}\b", version):
             raise InfraError(f"expected Typst {TYPST_VERSION}, got {version or 'no version'}")
+        work = self.stage / "probe"
         cp = self.run("typst", ["fonts", *self.font_args], work)
         names = set(cp.stdout.decode().splitlines())
         required = {"Libertinus Serif", "IBM Plex Sans", "IBM Plex Mono"}
@@ -357,8 +411,12 @@ class Worker:
             if cp.returncode or not match:
                 raise InfraError(f"cannot identify {tool} version")
             versions[tool] = match[1].decode()
-        self.toolchain = {"typst": version, **versions, "pillow": Image.__version__,
-                           "external_fonts_sha256": font_digest}
+        self.toolchain = {
+            "typst": version,
+            **versions,
+            "pillow": Image.__version__,
+            "external_fonts_sha256": font_digest,
+        }
 
     def render(self, text: str, figures) -> Render:
         with tempfile.TemporaryDirectory(dir=self.stage, prefix="render-") as directory:
@@ -366,8 +424,16 @@ class Worker:
             (work / "sheet.typ").write_text(text, encoding="utf-8")
             for name, figure in figures.items():
                 (work / (name + ".svg")).write_text(figure.svg, encoding="utf-8")
-            compile_args = ["compile", "--root", str(work), *self.font_args, "--jobs", "1",
-                            "--diagnostic-format", "short"]
+            compile_args = [
+                "compile",
+                "--root",
+                str(work),
+                *self.font_args,
+                "--jobs",
+                "1",
+                "--diagnostic-format",
+                "short",
+            ]
             cp = self.run("typst", [*compile_args, "sheet.typ", "sheet.pdf"], work, candidate=True)
             check_compiler(cp.returncode, cp.stderr)
             pdf = work / "sheet.pdf"
@@ -382,9 +448,9 @@ class Worker:
             if not 1 <= n <= 2:
                 raise GradeReject("page_count", f"{n} pages")
             dimensions = re.findall(r"^Page(?:\s+\d+)?\s+size:\s+([\d.]+) x ([\d.]+) pts", info, re.M)
-            if len(dimensions) != n or any(abs(float(w) - A4_WIDTH) > 0.25
-                                          or abs(float(h) - A4_HEIGHT) > 0.25
-                                          for w, h in dimensions):
+            if len(dimensions) != n or any(
+                abs(float(w) - A4_WIDTH) > 0.25 or abs(float(h) - A4_HEIGHT) > 0.25 for w, h in dimensions
+            ):
                 raise GradeReject("pdf", "expected portrait A4 on every page")
             cp = self.run("pdftotext", ["-layout", "-enc", "UTF-8", pdf.name, "-"], work, candidate=True)
             if cp.returncode:
@@ -392,14 +458,22 @@ class Worker:
             body_text = cp.stdout.decode(errors="replace")
             if not any(char.isalnum() for char in body_text):
                 raise GradeReject("empty_body", "PDF text extraction is empty")
-            cp = self.run("pdftohtml", ["-xml", "-i", "-fontfullname", "-zoom", "10", "-noroundcoord",
-                                       "-nomerge", "-stdout", pdf.name], work, candidate=True)
+            cp = self.run(
+                "pdftohtml",
+                ["-xml", "-i", "-fontfullname", "-zoom", "10", "-noroundcoord", "-nomerge", "-stdout", pdf.name],
+                work,
+                candidate=True,
+            )
             if cp.returncode:
                 raise GradeReject("pdf", "cannot extract PDF geometry")
             spans = extract_spans(cp.stdout, n)
             # Use Typst's native raster backend on the identical, inert source.
-            cp = self.run("typst", [*compile_args, "--format", "png", "--ppi", str(PPI),
-                                   "sheet.typ", "page-{p}.png"], work, candidate=True)
+            cp = self.run(
+                "typst",
+                [*compile_args, "--format", "png", "--ppi", str(PPI), "sheet.typ", "page-{p}.png"],
+                work,
+                candidate=True,
+            )
             check_compiler(cp.returncode, cp.stderr)
             files = sorted(work.glob("page-*.png"))
             if len(files) != n:
@@ -407,8 +481,7 @@ class Worker:
             images = []
             for file in files:
                 with Image.open(file) as png:
-                    if (abs(png.width - A4_WIDTH * PPI / 72) > 2
-                            or abs(png.height - A4_HEIGHT * PPI / 72) > 2):
+                    if abs(png.width - A4_WIDTH * PPI / 72) > 2 or abs(png.height - A4_HEIGHT * PPI / 72) > 2:
                         raise InfraError("Typst PNG page geometry disagreement")
                     images.append(png.convert("L"))
             return Render(images, spans, body_text, sha256(pdf.read_bytes()).hexdigest())

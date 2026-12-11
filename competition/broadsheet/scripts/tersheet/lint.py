@@ -5,8 +5,8 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass
 
-from broadsheet.syntax import GradeReject
-from render_tersheet_figure import render_record
+from competition.broadsheet.scripts.broadsheet.syntax import GradeReject
+from competition.broadsheet.scripts.render_tersheet_figure import render_record
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ def _fences(text):
         end = i + 1
         while end < len(lines) and lines[end].strip() != fence:
             end += 1
-        yield kind, "\n".join(lines[i + 1:end]), i, end
+        yield kind, "\n".join(lines[i + 1 : end]), i, end
         i = end + 1
 
 
@@ -45,9 +45,11 @@ def split_response(text):
     for _, _, start, end in blocks:
         covered.update(range(start, end + 1))
     findings = []
-    if kinds != ["kos", "typst"] or any(
-        end == len(lines) for _, _, _, end in blocks
-    ) or any(line.strip() for i, line in enumerate(lines) if i not in covered):
+    if (
+        kinds != ["kos", "typst"]
+        or any(end == len(lines) for _, _, _, end in blocks)
+        or any(line.strip() for i, line in enumerate(lines) if i not in covered)
+    ):
         findings.append(Finding("envelope", "expected only one fenced kos block followed by one typst block"))
     kos = next((body for kind, body, _, _ in blocks if kind == "kos"), "")
     typst = next((body for kind, body, _, _ in blocks if kind == "typst"), None)
@@ -67,7 +69,7 @@ def _invalid_constant(value):
     raise ValueError(f"invalid plot number {value}")
 
 
-def render_declared_figure(kos):
+def render_declared_figure(kos, *, fonts=None):
     plots = [fence for fence in _fences(kos) if fence[0] == "plot"]
     if not plots:
         return None, []
@@ -81,7 +83,7 @@ def render_declared_figure(kos):
     except (ValueError, RecursionError):
         return None, [Finding("plot_json", "expected a valid JSON record with unique keys", start + 1)]
     try:
-        return render_record(record), []
+        return render_record(record, fonts=fonts), []
     except GradeReject as error:
         return None, [Finding("plot_schema", error.detail, start + 1)]
 
@@ -94,14 +96,53 @@ _ESCAPE = re.compile(r"\\(?:u\{[0-9a-fA-F]{1,6}\}|.)", re.S)
 _URL = re.compile(r"https?://[^\s\[\]<>`]+")
 _STATEMENTS = {"set", "show", "let", "import", "include", "if", "for", "while", "return"}
 _STYLE_CALLS = {
-    "text", "page", "pagebreak", "par", "list", "enum", "terms", "heading", "columns",
-    "table", "grid", "pad", "h", "v", "block", "box", "stack", "align", "move", "place",
-    "rotate", "scale", "skew", "repeat", "hide", "rect", "square", "circle", "ellipse",
-    "polygon", "line", "path", "curve",
+    "text",
+    "page",
+    "pagebreak",
+    "par",
+    "list",
+    "enum",
+    "terms",
+    "heading",
+    "columns",
+    "table",
+    "grid",
+    "pad",
+    "h",
+    "v",
+    "block",
+    "box",
+    "stack",
+    "align",
+    "move",
+    "place",
+    "rotate",
+    "scale",
+    "skew",
+    "repeat",
+    "hide",
+    "rect",
+    "square",
+    "circle",
+    "ellipse",
+    "polygon",
+    "line",
+    "path",
+    "curve",
 }
 _ASSET_CALLS = {
-    "image", "read", "csv", "json", "toml", "yaml", "xml", "bibliography", "cbor",
-    "plugin", "raw.theme", "pdf.attach",
+    "image",
+    "read",
+    "csv",
+    "json",
+    "toml",
+    "yaml",
+    "xml",
+    "bibliography",
+    "cbor",
+    "plugin",
+    "raw.theme",
+    "pdf.attach",
 }
 _TEMPLATE_API = {"sheet", "sec", "details", "ledger", "note", "fig"}
 
@@ -166,7 +207,7 @@ class _CodeTokens:
             elif char == "[" and closing == "]" and depth < 80:
                 self.i += 1
                 self.markup(depth + 1, "]")
-                if self.text[self.i:self.i + 1] == "]":
+                if self.text[self.i : self.i + 1] == "]":
                     self.i += 1
             elif char == "$" and depth < 80:
                 self.i += 1
@@ -219,10 +260,10 @@ class _CodeTokens:
         if first and first[0] in _STATEMENTS:
             while self.i < len(self.text) and self.text[self.i] not in "\n;]$":
                 self.code_token(depth)
-            if self.text[self.i:self.i + 1] == ";":
+            if self.text[self.i : self.i + 1] == ";":
                 self.i += 1
             return
-        if not first and self.text[self.i:self.i + 1] not in ('"', "(", "[", "{"):
+        if not first and self.text[self.i : self.i + 1] not in ('"', "(", "[", "{"):
             return
         self.code_token(depth)
         while self.i < len(self.text):
@@ -266,7 +307,7 @@ class _CodeTokens:
                 else:
                     while self.i < len(self.text) and self.text[self.i] != close:
                         self.code_token(depth + 1)
-                if self.text[self.i:self.i + 1] == close:
+                if self.text[self.i : self.i + 1] == close:
                     self.emit("symbol", close, depth)
                     self.i += 1
 
@@ -282,14 +323,17 @@ def _only_trivia(text):
 
 
 def _styled_call(call, tokens, values, start):
-    if call.split(".")[0] not in _STYLE_CALLS or values[start:start + 1] not in (["("], ["["]):
+    if call.split(".")[0] not in _STYLE_CALLS or values[start : start + 1] not in (["("], ["["]):
         return False
     if call == "text":
         # A literal text wrapper does not override styling.
         if values[start] == "[":
             return False
-        if (start + 1 < len(tokens) and tokens[start + 1].kind == "string"
-                and (values[start + 2:start + 3] == [")"] or values[start + 2:start + 4] == [",", ")"])):
+        if (
+            start + 1 < len(tokens)
+            and tokens[start + 1].kind == "string"
+            and (values[start + 2 : start + 3] == [")"] or values[start + 2 : start + 4] == [",", ")"])
+        ):
             return False
     return True
 
@@ -303,48 +347,51 @@ def lint_typst(typst, has_figure):
     import_at = show_at = None
     figures = []
     for i, token in enumerate(tokens):
-        if token.kind != "name" or values[i - 1:i] == ["."]:
+        if token.kind != "name" or values[i - 1 : i] == ["."]:
             continue
         name = token.value
         top_rule = token.depth == 0 and i > 0 and values[i - 1] == "#"
         if name == "import":
-            if top_rule and import_at is None and values[i + 1:i + 4] == ['"tersheet.typ"', ":", "*"]:
+            if top_rule and import_at is None and values[i + 1 : i + 4] == ['"tersheet.typ"', ":", "*"]:
                 import_at = i
             else:
                 findings.append(("external_asset", "only the repo template import is allowed", token))
         elif name == "show":
-            if (top_rule and show_at is None
-                    and values[i + 1:i + 6] == [":", "sheet", ".", "with", "("]):
+            if top_rule and show_at is None and values[i + 1 : i + 6] == [":", "sheet", ".", "with", "("]:
                 show_at = i
             else:
                 findings.append(("style_override", "extra show rule", token))
         elif name == "set":
             findings.append(("style_override", "set rule", token))
-        elif name == "let" and values[i + 1:i + 2] and values[i + 1] in _TEMPLATE_API:
+        elif name == "let" and values[i + 1 : i + 2] and values[i + 1] in _TEMPLATE_API:
             findings.append(("style_override", f"redefinition of template helper {values[i + 1]}", token))
         elif name == "include":
             findings.append(("external_asset", "include is outside the Tersheet API", token))
-        elif values[i - 1:i] in (["set"], ["show"]):
+        elif values[i - 1 : i] in (["set"], ["show"]):
             continue  # The containing rule already has a finding.
         else:
             end = i + 1
-            while values[end:end + 1] == ["."] and end + 1 < len(tokens) and tokens[end + 1].kind == "name":
+            while values[end : end + 1] == ["."] and end + 1 < len(tokens) and tokens[end + 1].kind == "name":
                 end += 2
             call = ".".join(values[i:end:2]).removeprefix("std.")
-            if (call in _ASSET_CALLS or call.split(".")[0] in _ASSET_CALLS) and values[end:end + 1] == ["("]:
+            if (call in _ASSET_CALLS or call.split(".")[0] in _ASSET_CALLS) and values[end : end + 1] == ["("]:
                 findings.append(("external_asset", f"use a declared plot via fig instead of {call}", token))
             elif _styled_call(call, tokens, values, end):
                 findings.append(("style_override", f"direct {call} layout/styling", token))
-            elif call == "fig" and values[end:end + 1] == ["("]:
+            elif call == "fig" and values[end : end + 1] == ["("]:
                 figures.append(token)
-                if values[end + 1:end + 2] != ['"figure.svg"'] or values[end + 2:end + 3] not in ([","], [")"]):
+                if values[end + 1 : end + 2] != ['"figure.svg"'] or values[end + 2 : end + 3] not in ([","], [")"]):
                     findings.append(("plot_reference", 'fig must use the literal "figure.svg"', token))
                 elif not has_figure:
                     findings.append(("plot_reference", "figure.svg has no valid declared plot", token))
-    if import_at != 1 or not _only_trivia(typst[:tokens[0].offset]):
+    if import_at != 1 or not _only_trivia(typst[: tokens[0].offset]):
         findings.append(("template_import", 'start with #import "tersheet.typ": *', None))
-    if (show_at is None or import_at is None or show_at != import_at + 5
-            or not _only_trivia(typst[tokens[import_at + 3].offset + 1:tokens[show_at - 1].offset])):
+    if (
+        show_at is None
+        or import_at is None
+        or show_at != import_at + 5
+        or not _only_trivia(typst[tokens[import_at + 3].offset + 1 : tokens[show_at - 1].offset])
+    ):
         findings.append(("sheet_show", "follow the import with #show: sheet.with(...)", None))
     if has_figure and not figures:
         findings.append(("plot_reference", "declared plot is not referenced via fig", None))
