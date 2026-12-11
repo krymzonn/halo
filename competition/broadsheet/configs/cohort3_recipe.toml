@@ -1,0 +1,60 @@
+# Input and source identities for the Cohort-3 v5 SFT + Stage-2 recipe.
+
+[halo]
+image = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+runtime_commit = "bbdc84c4214aaaf64a474a637fd17dd9c7dba827"
+runtime_archive_sha256 = "17a464e2c6a1316b12a09d3c9c7859bb6d8fad4f53fb61ab5869f0d8508100d1"
+packing_commit = "ae9ea2811c9022c06f3c741a33467e73c7bdcee9"
+
+[model]
+repo = "thinkingmachines/Inkling-2-Mini"
+revision = "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9"
+
+[sft]
+arm = "E_blap_g64_l11b16_subpass_l11"
+rows = 538
+packs = 321
+supervised_tokens = 666420
+stage_report_sha256 = "d48fdd9cfeb836270184220d38d82c9a05b9db1ac1b7bb60ba41136417128b03"
+train_sha256 = "72e22a6548875d81352ef9a8530690d6c8fb247bc85243dc36080f9baaf5313a"
+packed_train_sha256 = "04e597fa4e56f76fb5048ebb883fc78cc1fcc7edb83f88a39061db085f5bc68c"
+seed = 42
+max_seq_length = 12288
+epochs = 3
+grad_accum = 8
+learning_rate = 3e-5
+gate_lr_mult = 20
+alpha_lr_mult = 100
+warmup = 0.05
+lr_scheduler = "cosine"
+
+[dpo]
+parent = "cohort3-v5-sft3e-v1"
+parent_router_design_sha256 = "0b11a1bda6d4c045d73f272a3be227edcb4d8481f11ce872b224cecff48f210d"
+pairs = "pairs_cohort3_stage2.jsonl"
+pairs_rows = 90
+pairs_sha256 = "5c199ebafb190ef62a3a79a20e345406e8a9e522b308f28851b70523a584f6d6"
+rehearsal = "rehearsal_stage2.jsonl"
+rehearsal_rows = 241
+rehearsal_sha256 = "8da07a4c3e8d2dd492ca145683a5308fa149a7bd6d73017b6ef01d113454196b"
+seed = 42
+max_seq_length = 12288
+epochs = 2
+grad_accum = 4
+learning_rate = 5e-6
+beta = 0.1
+chosen_nll_weight = 0.15
+rehearsal_nll_weight = 0.25
+
+[evaluation]
+seeds = [17, 42, 73]
+temperature = 0.7
+sheet_batch_size = 8
+retention_batch_size = 32
+sheet_limit = 3072
+retention_limit = 1024
+sheets_sha256 = "8214db741a7b42cb8e0de1841c9572594ffb5de7370971917ae4a4cc3f717491"
+retention_sha256 = "ed1366631bb43a3ca3a2a28966aa61c84248b511aa7e8ba0cf7ac642efc12b43"
+prompt_sha256 = "ee956ea5acaac847b0ba47990a3b2673c93134be92e6bd290ff7211ca523ad4c"
+template_sha256 = "34391b103851235c468cb7c57f1cbcb1124a9a8669f2c6e81f7e25e46f1221f3"
+typst_version = "0.15.1"

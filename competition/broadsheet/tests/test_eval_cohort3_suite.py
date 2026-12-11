@@ -5,13 +5,14 @@ import json
 from contextlib import nullcontext
 from unittest.mock import Mock
 
+import huggingface_hub
 import pytest
 import torch
 from transformers import GenerationConfig
 
 from competition.broadsheet import loop_adapter
 from competition.broadsheet.scripts import eval_cohort3_suite as suite
-from competition.broadsheet.scripts import eval_prompts
+from competition.broadsheet.scripts import eval_prompts, run_cohort3_train
 from competition.broadsheet.tests.test_routing_telemetry import tiny_mini as tiny_mini
 from tests.common.tiny_models import word_level_tokenizer
 
@@ -133,6 +134,7 @@ def test_seeded_driver_identity_and_reports(tiny_mini, tmp_path, monkeypatch):  
     )
     monkeypatch.setattr(tiny_mini, "generation_config", GenerationConfig(eos_token_id=2))
     monkeypatch.setattr(loop_adapter, "load_pristine_base", lambda *args, **kwargs: (tiny_mini, tokenizer))
+    monkeypatch.setattr(suite.full, "offline_base", lambda *args, **kwargs: nullcontext())
     # Decoded fixture tokens cannot render a sheet. The separate scorer tests use real PDFs.
     monkeypatch.setattr(suite, "pinned_renderer", lambda *args: nullcontext((None, None, {})))
     sheet_path = tmp_path / "sheet.jsonl"
@@ -203,6 +205,93 @@ def test_seeded_driver_identity_and_reports(tiny_mini, tmp_path, monkeypatch):  
             assert all(v is None for v in (*data["irou"].values(), *data["sink_mass"].values()))
         assert totals[suite.RETENTION] > totals["tersheet"]
     assert len(seeded_outputs) == 3
+
+
+@pytest.mark.parametrize("candidate", ["stock", "local", "hub"])
+def test_eval_only_runs_one_model_and_seed(candidate, tmp_path, monkeypatch):
+    sheet_path = tmp_path / "sheet.jsonl"
+    sheet_path.write_text('{"id":"sheet","title":"Fixture","source":"Source text"}\n')
+    retention_path = tmp_path / "retention.jsonl"
+    retention_path.write_bytes(
+        suite.jsonl_bytes(
+            {"id": s, "skill": s, "messages": [{"role": "user", "content": "Fixture prompt"}], "grader": {}}
+            for s in suite.general.SKILLS
+        )
+    )
+    monkeypatch.setattr(suite, "SHEETS_SHA", suite.file_sha256(sheet_path))
+    monkeypatch.setattr(suite, "RETENTION_SHA", suite.file_sha256(retention_path))
+    monkeypatch.setattr(suite, "pinned_renderer", lambda *args: nullcontext())
+    monkeypatch.setattr(suite, "prepare", lambda *args: [])
+    cache = tmp_path / "hub"
+    offline = Mock(return_value=nullcontext())
+    monkeypatch.setattr(suite.full, "offline_base", offline)
+    base, adapter = Mock(), Mock()
+    base.eval.return_value, adapter.eval.return_value = base, adapter
+    load_base = Mock(return_value=(base, Mock()))
+    load_view = Mock(return_value=adapter)
+    monkeypatch.setattr(loop_adapter, "load_pristine_base", load_base)
+    monkeypatch.setattr(loop_adapter, "load_adapter_view", load_view)
+    revision = "a" * 40
+    checkpoint = tmp_path / (revision if candidate == "hub" else "candidate")
+    download = Mock(return_value=str(checkpoint))
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    spec = loop_adapter.LoopAdapterSpec(checkpoint, suite.MODEL, suite.REVISION, False, None)
+    monkeypatch.setattr(loop_adapter, "read_loop_adapter", Mock(return_value=spec))
+    score = Mock(
+        return_value=(
+            {
+                "tersheet": {"grade": {"strict": 1, "clean": 1, "valid": 1, "total": 1}},
+                suite.RETENTION: {
+                    "grade": {
+                        "overall": {"pass_rate_pct": 100, "total": 1},
+                        "leakage": {"count": 0},
+                        "skills": {s: {"pass_rate_pct": 100} for s in suite.general.SKILLS},
+                    }
+                },
+            },
+            None,
+        )
+    )
+    monkeypatch.setattr(suite, "run_seed", score)
+    out = tmp_path / "out"
+    args = [
+        "--eval-only",
+        "--tersheet",
+        str(sheet_path),
+        "--retention",
+        str(retention_path),
+        "--font-dir",
+        str(tmp_path),
+        "--seed",
+        "17",
+        "--cache-dir",
+        str(cache),
+        "--fetch",
+        "--out-dir",
+        str(out),
+    ]
+    if candidate == "local":
+        args.extend(("--adapter", str(checkpoint), "--skip-stock"))
+    elif candidate == "hub":
+        args.extend(("--adapter-repo", "org/fixture", "--adapter-revision", revision))
+    run_cohort3_train.main(args)
+    adapted = candidate != "stock"
+    offline.assert_called_once_with(cache, fetch=True)
+    load_base.assert_called_once()
+    if candidate == "hub":
+        download.assert_called_once()
+        assert download.call_args.args == ("org/fixture",)
+        assert download.call_args.kwargs["token"] is False
+        assert download.call_args.kwargs["revision"] == revision
+    else:
+        download.assert_not_called()
+    assert load_view.call_count == int(adapted)
+    score.assert_called_once()
+    assert score.call_args.args[0] is (adapter if adapted else base)
+    assert score.call_args.kwargs["seed"] == 17
+    assert score.call_args.kwargs["batch_sizes"] == {"tersheet": 8, suite.RETENTION: 32}
+    summary = json.loads((out / "summary.json").read_text())
+    assert list(summary["runs"]) == [f"{'adapter' if adapted else 'stock'}/seed-17"]
 
 
 def test_pluggable_raw_and_chat_inputs(tmp_path):

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # ruff: noqa: T201 -- CLI results and progress
-"""Evaluate cached Mini or regrade saved Cohort-3 predictions offline."""
+"""Evaluate pinned Mini or regrade saved Cohort-3 predictions offline."""
 
 import argparse
 import hashlib
 import json
 import math
 import os
+import re
 import sys
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ if not __package__:
 from competition.broadsheet.scripts import eval_general_retention as general  # noqa: E402
 from competition.broadsheet.scripts import eval_prompts  # noqa: E402
 from competition.broadsheet.scripts import eval_std_retention_200 as standard  # noqa: E402
+from competition.broadsheet.scripts import run_tersheet_v3_full as full  # noqa: E402
 from competition.broadsheet.scripts.broadsheet.worker import InfraError  # noqa: E402
 from competition.broadsheet.scripts.eval_std_retention_200 import MODEL_ROLE, TEXT, native_response  # noqa: E402
 from competition.broadsheet.scripts.hf_artifacts import MODEL, REVISION, file_sha256  # noqa: E402
@@ -30,6 +32,15 @@ END_TURN = "<|content_model_end_sampling|>"
 RETENTION = "std_retention_200"
 BATCH_SIZES = {"tersheet": 16, RETENTION: 32}
 SEED_SECONDS = 2 * 60 * 60
+SHEETS_SHA = "8214db741a7b42cb8e0de1841c9572594ffb5de7370971917ae4a4cc3f717491"
+RETENTION_SHA = "ed1366631bb43a3ca3a2a28966aa61c84248b511aa7e8ba0cf7ac642efc12b43"
+PROMPT_SHA = "ee956ea5acaac847b0ba47990a3b2673c93134be92e6bd290ff7211ca523ad4c"
+
+
+def verify_eval_inputs(sheets, retention, prompt):
+    for path, digest in ((sheets, SHEETS_SHA), (retention, RETENTION_SHA), (prompt, PROMPT_SHA)):
+        if file_sha256(path) != digest:
+            raise ValueError(f"Frozen evaluation input differs: {path.name}")
 
 
 def load_sheets(path, system):
@@ -278,7 +289,8 @@ def run_seed(
 ):
     out.mkdir(parents=True, exist_ok=False)
     report = {}
-    deadline = monotonic() + SEED_SECONDS
+    started = monotonic()
+    deadline = started + SEED_SECONDS
     for suite in ("tersheet", RETENTION):
         sheets = suite == "tersheet"
         checkpoint = out / f"{suite}.partial.jsonl"
@@ -308,6 +320,8 @@ def run_seed(
             results = score_retention(path, retention)
             grades = standard.score(retention, results)
         report[suite] = {"predictions": path.name, "telemetry": telemetry_file, "grade": grades}
+    full.check_deadline(deadline)
+    report["elapsed_seconds"] = monotonic() - started
     return report, results
 
 
@@ -324,8 +338,8 @@ def across_seeds(reports):
     }
 
 
-def add_batch_arguments(parser):
-    parser.add_argument("--tersheet-batch-size", type=int, default=BATCH_SIZES["tersheet"])
+def add_batch_arguments(parser, *, single=False):
+    parser.add_argument("--tersheet-batch-size", type=int, default=8 if single else BATCH_SIZES["tersheet"])
     parser.add_argument("--retention-batch-size", type=int, default=BATCH_SIZES[RETENTION])
 
 
@@ -335,26 +349,39 @@ def batch_sizes_from(args, parser):
     return {"tersheet": args.tersheet_batch_size, RETENTION: args.retention_batch_size}
 
 
-def main(argv=None):
+def main(argv=None, *, single=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--score-dir", type=Path, help="regrade a directory containing both saved prediction JSONLs")
-    parser.add_argument("--tersheet", type=Path, required=True, help="source JSONL or rendered chat inputs")
+    parser.add_argument(
+        "--tersheet", "--tersheet-eval", type=Path, required=True, help="source or rendered chat JSONL"
+    )
     parser.add_argument("--system-prompt", type=Path, default=PROMPT, help="contract for raw Wikipedia source rows")
     parser.add_argument("--retention", type=Path, required=True, help="standard retention input JSONL")
-    parser.add_argument("--adapter", type=Path, help="also evaluate this local Halo checkpoint, paired with stock")
-    parser.add_argument("--seeds", nargs="+", default=[17, 42, 73], type=int)
+    adapter = parser.add_mutually_exclusive_group()
+    adapter.add_argument("--adapter", type=Path, help="local Halo checkpoint")
+    adapter.add_argument("--adapter-repo", help="public Hub repository containing an unmerged Halo checkpoint")
+    parser.add_argument("--adapter-revision", help="full commit SHA for --adapter-repo")
+    parser.add_argument("--skip-stock", action="store_true", help="evaluate the adapter alone")
+    seeds = parser.add_mutually_exclusive_group()
+    seeds.add_argument("--seed", type=int, help="run only this seed")
+    seeds.add_argument("--seeds", nargs="+", type=int)
+    parser.add_argument("--cache-dir", type=Path, help="external Hugging Face Hub cache")
+    parser.add_argument(
+        "--fetch", action="store_true", help="fetch the pinned public base anonymously before inference"
+    )
     parser.add_argument("--out-dir", type=Path, required=True, help="new output directory")
-    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda" if single else "cpu")
     parser.add_argument("--temperature", type=float, default=0.7, help="0 selects greedy decoding")
     parser.add_argument("--tersheet-limit", type=int, default=3072)
     parser.add_argument("--retention-limit", type=int, default=1024)
-    parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, default=not single)
     parser.add_argument(
         "--font-dir", type=Path, required=True, help="directory containing the pinned Cohort-3 font pack"
     )
     parser.add_argument("--figure-mono-font", type=Path, help="pinned DejaVuSansMono.ttf if absent from system fonts")
-    add_batch_arguments(parser)
+    add_batch_arguments(parser, single=single)
     args = parser.parse_args(argv)
+    args.seeds = [args.seed] if args.seed is not None else (args.seeds or ([42] if single else [17, 42, 73]))
     batch_sizes = batch_sizes_from(args, parser)
     if (
         len(set(args.seeds)) != len(args.seeds)
@@ -365,11 +392,25 @@ def main(argv=None):
         parser.error("Require unique seeds, finite nonnegative temperature, and positive token budgets")
     if args.out_dir.exists():
         parser.error("--out-dir must be a new directory")
-    if args.score_dir and args.adapter:
-        parser.error("--score-dir and --adapter are mutually exclusive")
+    if args.out_dir.resolve().is_relative_to(full.HALO):
+        parser.error("--out-dir must be outside the submitted checkout")
+    has_adapter = args.adapter is not None or args.adapter_repo is not None
+    if bool(args.adapter_repo) != bool(args.adapter_revision) or (
+        args.adapter_revision and not re.fullmatch(r"[0-9a-f]{40}", args.adapter_revision)
+    ):
+        parser.error("--adapter-repo and a full --adapter-revision commit SHA are required together")
+    if args.score_dir and has_adapter:
+        parser.error("--score-dir and adapter options are mutually exclusive")
+    if args.skip_stock and not has_adapter:
+        parser.error("--skip-stock requires --adapter or --adapter-repo")
+    if single and (args.score_dir or len(args.seeds) != 1):
+        parser.error("--eval-only runs inference for exactly one seed")
+    args.skip_stock = args.skip_stock or (single and has_adapter)
     if args.score_dir and args.out_dir.resolve().is_relative_to(args.score_dir.resolve()):
         parser.error("--out-dir must be outside --score-dir")
     try:
+        if single:
+            verify_eval_inputs(args.tersheet, args.retention, args.system_prompt)
         items = general.load_dataset(args.retention)
         sheets = load_sheets(args.tersheet, args.system_prompt.read_text(encoding="utf-8"))
         with pinned_renderer(args.font_dir, args.figure_mono_font) as renderer:
@@ -392,18 +433,40 @@ def main(argv=None):
         parser.exit(2, f"{parser.prog}: {exc}\n")
 
 
+def fetch_public_adapter(repo_id, revision, cache_dir):
+    from huggingface_hub import constants, snapshot_download  # noqa: PLC0415 -- optional public adapter fetch
+
+    cache = Path(cache_dir or constants.HF_HUB_CACHE).expanduser().resolve()
+    if cache.is_relative_to(full.HALO):
+        raise ValueError("Use an adapter cache outside the submitted checkout")
+    snapshot = Path(
+        snapshot_download(
+            repo_id,
+            revision=revision,
+            token=False,
+            endpoint="https://huggingface.co",
+            cache_dir=cache,
+            allow_patterns=["adapter_config.json", "adapter_model.safetensors", "router_design.json"],
+        )
+    )
+    if snapshot.name != revision:
+        raise ValueError("Hub returned an unexpected adapter revision")
+    return snapshot
+
+
 def run_generation(args, batch_sizes, sheets, items, renderer):
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     import torch  # noqa: PLC0415 -- optional for saved prediction scoring
 
-    from competition.broadsheet.loop_adapter import (  # noqa: PLC0415 -- set offline mode before loading HF
+    from competition.broadsheet.loop_adapter import (  # noqa: PLC0415 -- optional for saved prediction scoring
         load_adapter_view,
         load_pristine_base,
         read_loop_adapter,
     )
 
-    spec = read_loop_adapter(args.adapter) if args.adapter else None
+    adapter_path = args.adapter
+    if args.adapter_repo:
+        adapter_path = fetch_public_adapter(args.adapter_repo, args.adapter_revision, args.cache_dir)
+    spec = read_loop_adapter(adapter_path) if adapter_path else None
     if spec and (spec.base_name, spec.revision) != (MODEL, REVISION):
         raise ValueError("Checkpoint must be pinned to the same stock Mini revision")
     manifest = spec.manifest if spec and spec.manifest else {}
@@ -411,14 +474,15 @@ def run_generation(args, batch_sizes, sheets, items, renderer):
     grouped = manifest.get("use_grouped_gemm", args.device == "cuda")
     attention = manifest.get("attn_implementation", "eager" if args.device == "cpu" else "sdpa")
     options = {"dtype": getattr(torch, dtype), "use_grouped_gemm": grouped}
-    base, tokenizer = load_pristine_base(
-        MODEL,
-        REVISION,
-        text_only=bool(spec and spec.text_only),
-        device=args.device,
-        attn_implementation=attention,
-        **options,
-    )
+    with full.offline_base(args.cache_dir, fetch=args.fetch):
+        base, tokenizer = load_pristine_base(
+            MODEL,
+            REVISION,
+            text_only=bool(spec and spec.text_only),
+            device=args.device,
+            attn_implementation=attention,
+            **options,
+        )
     tokenizer.pad_token = "<|endoftext|>"
     prompts = {"tersheet": prepare(tokenizer, sheets), RETENTION: prepare(tokenizer, items)}
     limits = {"tersheet": args.tersheet_limit, RETENTION: args.retention_limit}
@@ -426,7 +490,8 @@ def run_generation(args, batch_sizes, sheets, items, renderer):
     summary = {
         "base": MODEL,
         "revision": REVISION,
-        "adapter": str(spec.path) if spec else None,
+        "adapter": (args.adapter_repo or spec.path.name) if spec else None,
+        "adapter_revision": args.adapter_revision,
         "adapter_manifest": {k: v for k, v in manifest.items() if "sha256" in k or k == "schema"},
         "seeds": args.seeds,
         "temperature": args.temperature,
@@ -446,7 +511,8 @@ def run_generation(args, batch_sizes, sheets, items, renderer):
         "runs": {},
     }
     stock = {}
-    for arm in ("stock", "adapter") if spec else ("stock",):
+    arms = ("adapter",) if args.skip_stock else ("stock", "adapter") if spec else ("stock",)
+    for arm in arms:
         model = base if arm == "stock" else load_adapter_view(base, spec, **options)
         for seed in args.seeds:
             directory = f"{arm}/seed-{seed}"
@@ -466,7 +532,7 @@ def run_generation(args, batch_sizes, sheets, items, renderer):
             )
             if arm == "stock":
                 stock[seed] = results
-            else:
+            elif seed in stock:
                 comparison = standard.compare(items, stock[seed], results)
                 report[RETENTION]["vs_stock"] = {
                     k: comparison[k] for k in ("paired", "paired_overall", "gate", "leakage_delta_pp")
