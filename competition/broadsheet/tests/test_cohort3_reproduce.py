@@ -52,12 +52,13 @@ def test_source_pin_without_git(tmp_path, monkeypatch):
         full.verify_halo_source()
 
 
-def test_training_only_requires_audited_pins(monkeypatch):
+@pytest.mark.parametrize("pin", ["PAIRS_SHA", "REHEARSAL_SHA"])
+def test_training_only_requires_audited_pins(monkeypatch, pin):
     sft = launch.sft
     assert sft.training_holdouts(None, None, sft.STAGE_SHA) == ({}, {})
     with pytest.raises(ValueError, match="both frozen"):
         sft.training_holdouts(None, Path("retention.jsonl"), sft.STAGE_SHA)
-    monkeypatch.setattr(stage2, "REHEARSAL_SHA", "0" * 64)
+    monkeypatch.setattr(stage2, pin, "0" * 64)
     with pytest.raises(ValueError, match="Unaudited release"):
         sft.training_holdouts(None, None, sft.STAGE_SHA)
 

@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+import os
 from contextlib import nullcontext
 from unittest.mock import Mock
 
 import huggingface_hub
 import pytest
 import torch
+from peft.utils import other as peft_utils
 from transformers import GenerationConfig
 
 from competition.broadsheet import loop_adapter
@@ -17,7 +19,7 @@ from competition.broadsheet.tests.test_routing_telemetry import tiny_mini as tin
 from tests.common.tiny_models import word_level_tokenizer
 
 
-@pytest.mark.parametrize("sheets,size,width", [(True, None, 16), (False, None, 32), (False, 3, 3)])
+@pytest.mark.parametrize("sheets,size,width", [(True, None, 8), (False, None, 32), (False, 3, 3)])
 def test_batch_partition_order_and_seeds(monkeypatch, capsys, sheets, size, width):
     prompts = [suite.Input(str(i), [1] * ((i * 5) % 9 + 1), i % 2 == 0) for i in range(69)]
     calls = []
@@ -209,9 +211,9 @@ def test_seeded_driver_identity_and_reports(tiny_mini, tmp_path, monkeypatch):  
     assert len(seeded_outputs) == 3
 
 
-@pytest.mark.parametrize("candidate", ["stock", "local", "hub"])
+@pytest.mark.parametrize("candidate", ["stock", "local", "hub", "paired"])
 @pytest.mark.parametrize("fresh", [False, True])
-def test_eval_only_runs_one_model_and_seed(candidate, fresh, tmp_path, monkeypatch):
+def test_evaluation_runs_requested_arms_and_seed(candidate, fresh, tmp_path, monkeypatch):
     sheet_path = tmp_path / "sheet.jsonl"
     sheet_path.write_text('{"id":"sheet","title":"Fixture","source":"Source text"}\n')
     retention_path = tmp_path / "retention.jsonl"
@@ -227,12 +229,23 @@ def test_eval_only_runs_one_model_and_seed(candidate, fresh, tmp_path, monkeypat
     monkeypatch.setattr(suite, "pinned_renderer", Mock(return_value=nullcontext()))
     monkeypatch.setattr(suite, "prepare", lambda *args: [])
     cache = tmp_path / "hub"
-    offline = Mock(return_value=nullcontext())
-    monkeypatch.setattr(suite.full, "offline_base", offline)
+    snapshot = Mock(return_value=cache / suite.full.SNAPSHOT_PATH)
+    monkeypatch.setattr(suite.full, "prepare_base_snapshot", snapshot)
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    probe = Mock(return_value=True)
+    monkeypatch.setattr(peft_utils, "file_exists", probe)
+    previous = huggingface_hub.constants.HF_HUB_CACHE, huggingface_hub.constants.HF_HUB_OFFLINE
     base, adapter = Mock(), Mock()
     base.eval.return_value, adapter.eval.return_value = base, adapter
     load_base = Mock(return_value=(base, Mock()))
-    load_view = Mock(return_value=adapter)
+
+    def restore(*args, **kwargs):
+        assert str(cache) == huggingface_hub.constants.HF_HUB_CACHE
+        assert huggingface_hub.constants.HF_HUB_OFFLINE
+        assert peft_utils.check_file_exists_on_hf_hub(suite.MODEL, "config.json") is None
+        return adapter
+
+    load_view = Mock(side_effect=restore)
     monkeypatch.setattr(loop_adapter, "load_pristine_base", load_base)
     monkeypatch.setattr(loop_adapter, "load_adapter_view", load_view)
     revision = "a" * 40
@@ -241,21 +254,15 @@ def test_eval_only_runs_one_model_and_seed(candidate, fresh, tmp_path, monkeypat
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
     spec = loop_adapter.LoopAdapterSpec(checkpoint, suite.MODEL, suite.REVISION, False, None)
     monkeypatch.setattr(loop_adapter, "read_loop_adapter", Mock(return_value=spec))
-    score = Mock(
-        return_value=(
-            {
-                "tersheet": {"grade": {"strict": 1, "clean": 1, "valid": 1, "total": 1}},
-                suite.RETENTION: {
-                    "grade": {
-                        "overall": {"pass_rate_pct": 100, "total": 1},
-                        "leakage": {"count": 0},
-                        "skills": {s: {"pass_rate_pct": 100} for s in suite.general.SKILLS},
-                    }
-                },
-            },
-            None,
-        )
-    )
+
+    def run(model, tokenizer, prompts, sheets, items, out, **options):
+        results = {key: (model is base or key != "tool", False) for key in items}
+        return {
+            "tersheet": {"grade": {"strict": 1, "clean": 1, "valid": 1, "total": 1}},
+            suite.RETENTION: {"grade": suite.standard.score(items, results)},
+        }, results
+
+    score = Mock(side_effect=run)
     monkeypatch.setattr(suite, "run_seed", score)
     out = tmp_path / "out"
     args = [
@@ -277,10 +284,17 @@ def test_eval_only_runs_one_model_and_seed(candidate, fresh, tmp_path, monkeypat
         args.extend(("--adapter", str(checkpoint), "--skip-stock"))
     elif candidate == "hub":
         args.extend(("--adapter-repo", "org/fixture", "--adapter-revision", revision))
-    (suite.main if fresh else run_cohort3_train.main)(args)
+    elif candidate == "paired":
+        args.remove("--eval-only")
+        args.extend(("--adapter", str(checkpoint), "--fetch"))
+    (suite.main if fresh or candidate == "paired" else run_cohort3_train.main)(args)
     adapted = candidate != "stock"
-    offline.assert_called_once_with(cache, fetch=True)
+    snapshot.assert_called_once_with(cache, fetch=True)
+    probe.assert_not_called()
+    assert os.environ["HF_HUB_OFFLINE"] == "0"
+    assert previous == (huggingface_hub.constants.HF_HUB_CACHE, huggingface_hub.constants.HF_HUB_OFFLINE)
     load_base.assert_called_once()
+    assert load_base.call_args.kwargs["device"] == "cuda"
     if candidate == "hub":
         download.assert_called_once()
         assert download.call_args.args == ("org/fixture",)
@@ -289,14 +303,19 @@ def test_eval_only_runs_one_model_and_seed(candidate, fresh, tmp_path, monkeypat
     else:
         download.assert_not_called()
     assert load_view.call_count == int(adapted)
-    score.assert_called_once()
-    assert score.call_args.args[0] is (adapter if adapted else base)
-    assert score.call_args.kwargs["seed"] == 17
-    assert score.call_args.kwargs["batch_sizes"] == {"tersheet": 8, suite.RETENTION: 32}
+    expected = [base, adapter] if candidate == "paired" else [adapter if adapted else base]
+    assert [call.args[0] for call in score.call_args_list] == expected
+    for call in score.call_args_list:
+        assert call.kwargs["seed"] == 17
+        assert call.kwargs["batch_sizes"] == {"tersheet": 8, suite.RETENTION: 32}
     summary = json.loads((out / "summary.json").read_text())
     assert summary["fresh_tersheet"] is fresh
     assert summary["sha256"]["tersheet"] == suite.file_sha256(sheet_path)
-    assert list(summary["runs"]) == [f"{'adapter' if adapted else 'stock'}/seed-17"]
+    assert list(summary["runs"]) == [f"{'adapter' if model is adapter else 'stock'}/seed-17" for model in expected]
+    if candidate == "paired":
+        paired = summary["runs"]["adapter/seed-17"][suite.RETENTION]["vs_stock"]
+        assert paired["paired_overall"] == {"gains": 0, "losses": 1, "delta_pp": -25}
+        assert "vs_stock" not in summary["runs"]["stock/seed-17"][suite.RETENTION]
 
 
 def test_fresh_relaxes_only_sheet_digest(tmp_path, monkeypatch):

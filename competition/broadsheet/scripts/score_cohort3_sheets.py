@@ -11,6 +11,7 @@ from PIL import ImageFont
 from competition.broadsheet.scripts import assess_tersheet, eval_general_retention
 from competition.broadsheet.scripts.broadsheet.worker import InfraError, diagnostic_warnings
 from competition.broadsheet.scripts.hf_artifacts import file_sha256
+from competition.broadsheet.scripts.renderer_runtime import Cohort3Renderer
 
 TEMPLATE = assess_tersheet.TEMPLATE.with_name("tersheet_cohort3.typ")
 TEMPLATE_SHA256 = "34391b103851235c468cb7c57f1cbcb1124a9a8669f2c6e81f7e25e46f1221f3"
@@ -25,7 +26,7 @@ def pinned_renderer(font_dir, mono_font=None, *, allow_root=False):
     if file_sha256(TEMPLATE) != TEMPLATE_SHA256:
         raise InfraError("Cohort-3 template checksum mismatch")
     with TemporaryDirectory(prefix="cohort3-", dir="/tmp" if allow_root else None) as stage:
-        worker = assess_tersheet.TersheetWorker(Path(stage), allow_root=allow_root)
+        worker = Cohort3Renderer(Path(stage), allow_root=allow_root)
         if file_sha256(worker.bins["typst"]) != TYPST_SHA256:
             raise InfraError("Expected the pinned Typst 0.15.1 binary (9dfd3a08)")
         toolchain = worker.preflight([font_dir])

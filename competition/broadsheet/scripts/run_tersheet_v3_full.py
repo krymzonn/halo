@@ -190,17 +190,24 @@ def prepare_base_snapshot(cache_dir=None, *, fetch=False):
 
 @contextmanager
 def offline_base(cache_dir=None, *, fetch=False):
-    """Use one verified cache for Halo's model load, with Hub access disabled."""
+    """Use one verified cache for the base and adapters, with Hub access disabled."""
     from huggingface_hub import constants  # noqa: PLC0415 -- needed only to load the model
 
     snapshot = prepare_base_snapshot(cache_dir, fetch=fetch)
     previous = constants.HF_HUB_CACHE, constants.HF_HUB_OFFLINE
+    # PEFT reads the environment directly before probing the base config on main.
+    previous_offline = os.environ.get("HF_HUB_OFFLINE")
+    os.environ["HF_HUB_OFFLINE"] = "1"
     constants.HF_HUB_CACHE = str(snapshot.parents[2])
     constants.HF_HUB_OFFLINE = True
     try:
         yield snapshot
     finally:
         constants.HF_HUB_CACHE, constants.HF_HUB_OFFLINE = previous
+        if previous_offline is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = previous_offline
 
 
 def verify_halo_source():

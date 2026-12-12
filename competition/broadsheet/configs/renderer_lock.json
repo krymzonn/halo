@@ -1,0 +1,851 @@
+{
+  "sources": [
+    {
+      "url": "https://archive.archlinux.org/packages/t/ttf-go-nerd/ttf-go-nerd-3.5.1-2-any.pkg.tar.zst",
+      "sha256": "4dcaaf4c032a96b361469c09a11b2cbb43484d43672d1684341b571bdcb48c55",
+      "bytes": 2828991,
+      "members": {
+        "fonts/GoMonoNerdFontMono-Bold.ttf": "usr/share/fonts/TTF/GoMonoNerdFontMono-Bold.ttf",
+        "fonts/GoMonoNerdFontMono-BoldItalic.ttf": "usr/share/fonts/TTF/GoMonoNerdFontMono-BoldItalic.ttf",
+        "fonts/GoMonoNerdFontMono-Italic.ttf": "usr/share/fonts/TTF/GoMonoNerdFontMono-Italic.ttf",
+        "fonts/GoMonoNerdFontMono-Regular.ttf": "usr/share/fonts/TTF/GoMonoNerdFontMono-Regular.ttf",
+        "renderer/notices/ttf-go-nerd.txt": "usr/share/licenses/ttf-go-nerd/LICENSE.txt"
+      }
+    },
+    {
+      "url": "https://archive.archlinux.org/packages/t/ttf-ibm-plex/ttf-ibm-plex-6.4.0-2-any.pkg.tar.zst",
+      "sha256": "2d32da11d88e9c0f1cd3a3463f535ccd8c6349bd9f992db963b1d885cb42522d",
+      "bytes": 40331371,
+      "members": {
+        "fonts/IBMPlexMono-Bold.ttf": "usr/share/fonts/TTF/IBMPlexMono-Bold.ttf",
+        "fonts/IBMPlexMono-BoldItalic.ttf": "usr/share/fonts/TTF/IBMPlexMono-BoldItalic.ttf",
+        "fonts/IBMPlexMono-Italic.ttf": "usr/share/fonts/TTF/IBMPlexMono-Italic.ttf",
+        "fonts/IBMPlexMono-Light.ttf": "usr/share/fonts/TTF/IBMPlexMono-Light.ttf",
+        "fonts/IBMPlexMono-LightItalic.ttf": "usr/share/fonts/TTF/IBMPlexMono-LightItalic.ttf",
+        "fonts/IBMPlexMono-Medium.ttf": "usr/share/fonts/TTF/IBMPlexMono-Medium.ttf",
+        "fonts/IBMPlexMono-MediumItalic.ttf": "usr/share/fonts/TTF/IBMPlexMono-MediumItalic.ttf",
+        "fonts/IBMPlexMono-Regular.ttf": "usr/share/fonts/TTF/IBMPlexMono-Regular.ttf",
+        "fonts/IBMPlexMono-SemiBold.ttf": "usr/share/fonts/TTF/IBMPlexMono-SemiBold.ttf",
+        "fonts/IBMPlexMono-SemiBoldItalic.ttf": "usr/share/fonts/TTF/IBMPlexMono-SemiBoldItalic.ttf",
+        "fonts/IBMPlexMono-Text.ttf": "usr/share/fonts/TTF/IBMPlexMono-Text.ttf",
+        "fonts/IBMPlexMono-TextItalic.ttf": "usr/share/fonts/TTF/IBMPlexMono-TextItalic.ttf",
+        "fonts/IBMPlexSans-Bold.ttf": "usr/share/fonts/TTF/IBMPlexSans-Bold.ttf",
+        "fonts/IBMPlexSans-BoldItalic.ttf": "usr/share/fonts/TTF/IBMPlexSans-BoldItalic.ttf",
+        "fonts/IBMPlexSans-Italic.ttf": "usr/share/fonts/TTF/IBMPlexSans-Italic.ttf",
+        "fonts/IBMPlexSans-Light.ttf": "usr/share/fonts/TTF/IBMPlexSans-Light.ttf",
+        "fonts/IBMPlexSans-LightItalic.ttf": "usr/share/fonts/TTF/IBMPlexSans-LightItalic.ttf",
+        "fonts/IBMPlexSans-Medium.ttf": "usr/share/fonts/TTF/IBMPlexSans-Medium.ttf",
+        "fonts/IBMPlexSans-MediumItalic.ttf": "usr/share/fonts/TTF/IBMPlexSans-MediumItalic.ttf",
+        "fonts/IBMPlexSans-Regular.ttf": "usr/share/fonts/TTF/IBMPlexSans-Regular.ttf",
+        "fonts/IBMPlexSans-SemiBold.ttf": "usr/share/fonts/TTF/IBMPlexSans-SemiBold.ttf",
+        "fonts/IBMPlexSans-SemiBoldItalic.ttf": "usr/share/fonts/TTF/IBMPlexSans-SemiBoldItalic.ttf",
+        "fonts/IBMPlexSans-Text.ttf": "usr/share/fonts/TTF/IBMPlexSans-Text.ttf",
+        "fonts/IBMPlexSans-TextItalic.ttf": "usr/share/fonts/TTF/IBMPlexSans-TextItalic.ttf",
+        "fonts/IBMPlexSansCondensed-Bold.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-Bold.ttf",
+        "fonts/IBMPlexSansCondensed-BoldItalic.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-BoldItalic.ttf",
+        "fonts/IBMPlexSansCondensed-Italic.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-Italic.ttf",
+        "fonts/IBMPlexSansCondensed-Light.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-Light.ttf",
+        "fonts/IBMPlexSansCondensed-LightItalic.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-LightItalic.ttf",
+        "fonts/IBMPlexSansCondensed-Medium.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-Medium.ttf",
+        "fonts/IBMPlexSansCondensed-MediumItalic.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-MediumItalic.ttf",
+        "fonts/IBMPlexSansCondensed-Regular.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-Regular.ttf",
+        "fonts/IBMPlexSansCondensed-SemiBold.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-SemiBold.ttf",
+        "fonts/IBMPlexSansCondensed-SemiBoldItalic.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-SemiBoldItalic.ttf",
+        "fonts/IBMPlexSansCondensed-Text.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-Text.ttf",
+        "fonts/IBMPlexSansCondensed-TextItalic.ttf": "usr/share/fonts/TTF/IBMPlexSansCondensed-TextItalic.ttf",
+        "renderer/notices/ttf-ibm-plex.txt": "usr/share/licenses/ttf-ibm-plex/license.txt"
+      }
+    },
+    {
+      "url": "https://archive.archlinux.org/packages/t/ttf-dejavu/ttf-dejavu-2.37%2B18%2Bg9b5d1b2f-8-any.pkg.tar.zst",
+      "sha256": "d46da489e776dd3d74def85d6d613509db408e9de7a7e3445c63832fd3798e65",
+      "bytes": 2734601,
+      "members": {
+        "DejaVuSansMono.ttf": "usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "renderer/notices/ttf-dejavu.txt": "usr/share/licenses/ttf-dejavu/LICENSE"
+      }
+    },
+    {
+      "url": "https://archive.archlinux.org/packages/t/typst/typst-1%3A0.15.1-2-x86_64.pkg.tar.zst",
+      "sha256": "9c8b3a32e37a6ab08f2929f07962d6451de970301801f95ed428a01ab3a352eb",
+      "bytes": 16791974,
+      "members": {
+        "renderer/bin/typst": "usr/bin/typst"
+      }
+    },
+    {
+      "url": "https://github.com/be5invis/Iosevka/releases/download/v34.9.2/PkgTTF-IosevkaSlab-34.9.2.zip",
+      "sha256": "bb7569f6044379f7fe58e6dc32f1157a7a8950a3fd0e5c5901cf2c7075054d93",
+      "bytes": 180231496,
+      "members": {
+        "fonts/IosevkaSlab-Regular.ttf": "IosevkaSlab-Regular.ttf"
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/typst/typst/v0.15.1/LICENSE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "bytes": 9723,
+      "members": {
+        "renderer/notices/typst-LICENSE": ""
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/typst/typst/v0.15.1/NOTICE",
+      "sha256": "1778244777547c281b6f5fa9fc0c18ab21f8d4491c803f64e09046800f5fcb26",
+      "bytes": 21066,
+      "members": {
+        "renderer/notices/typst-NOTICE": ""
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/be5invis/Iosevka/v34.9.2/LICENSE.md",
+      "sha256": "4ba53c7c1cb39279aae5f8d7d22054c485c71169920e5a36ed098b115e2e3c5d",
+      "bytes": 4493,
+      "members": {
+        "renderer/notices/Iosevka-LICENSE.md": ""
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/LICENSE",
+      "sha256": "1f6ad4edae6479aaace3112ede5279a23284ae54b2a34db66357aef5f64df160",
+      "bytes": 6200,
+      "members": {
+        "renderer/notices/nerd-fonts-LICENSE": ""
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/license-audit.md",
+      "sha256": "c2a3f634fa1e5001912f4f19a42fa86fdef5654691b70000f936089325aa404f",
+      "bytes": 8470,
+      "members": {
+        "renderer/notices/nerd-fonts-license-audit.md": ""
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/b/base-files/base-files_13.8+deb13u8_amd64.deb",
+      "sha256": "f5a0546098f38bad5843380521781fe7214e5a283d3bed63f79c505545f262af",
+      "bytes": 88324,
+      "members": {
+        "renderer/notices/Apache-2.0": "./usr/share/common-licenses/Apache-2.0",
+        "renderer/notices/Artistic": "./usr/share/common-licenses/Artistic",
+        "renderer/notices/BSD": "./usr/share/common-licenses/BSD",
+        "renderer/notices/CC-BY-4.0": "./usr/share/common-licenses/CC-BY-4.0",
+        "renderer/notices/CC-BY-SA-4.0": "./usr/share/common-licenses/CC-BY-SA-4.0",
+        "renderer/notices/GFDL-1.2": "./usr/share/common-licenses/GFDL-1.2",
+        "renderer/notices/GFDL-1.3": "./usr/share/common-licenses/GFDL-1.3",
+        "renderer/notices/GPL-1": "./usr/share/common-licenses/GPL-1",
+        "renderer/notices/GPL-2": "./usr/share/common-licenses/GPL-2",
+        "renderer/notices/GPL-3": "./usr/share/common-licenses/GPL-3",
+        "renderer/notices/LGPL-2": "./usr/share/common-licenses/LGPL-2",
+        "renderer/notices/LGPL-2.1": "./usr/share/common-licenses/LGPL-2.1",
+        "renderer/notices/LGPL-3": "./usr/share/common-licenses/LGPL-3",
+        "renderer/notices/MPL-1.1": "./usr/share/common-licenses/MPL-1.1",
+        "renderer/notices/MPL-2.0": "./usr/share/common-licenses/MPL-2.0",
+        "renderer/notices/OFL-1.1": "./usr/share/common-licenses/OFL-1.1"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/gcc-14/gcc-14-base_14.2.0-19_amd64.deb",
+      "sha256": "5b6825de4263824b78c4c51f6476414f3b4e89c2ab63e81dc8b9b5501e867cf6",
+      "bytes": 49432,
+      "members": {
+        "renderer/notices/gcc-14-base.copyright": "./usr/share/doc/gcc-14-base/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/liba/libassuan/libassuan9_3.0.2-2_amd64.deb",
+      "sha256": "9d78ef8f016e7f24b5e20d1ce91939fe0f1f897e5f9059793201e930ded7eb8e",
+      "bytes": 61520,
+      "members": {
+        "renderer/lib/libassuan.so.9": "./usr/lib/x86_64-linux-gnu/libassuan.so.9.0.2",
+        "renderer/notices/libassuan9.copyright": "./usr/share/doc/libassuan9/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+      "sha256": "db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9",
+      "bytes": 303640,
+      "members": {
+        "renderer/lib/libbrotlicommon.so.1": "./usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1.1.0",
+        "renderer/lib/libbrotlidec.so.1": "./usr/lib/x86_64-linux-gnu/libbrotlidec.so.1.1.0",
+        "renderer/notices/libbrotli1.copyright": "./usr/share/doc/libbrotli1/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_amd64.deb",
+      "sha256": "cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310",
+      "bytes": 37912,
+      "members": {
+        "renderer/lib/libbz2.so.1.0": "./usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4",
+        "renderer/notices/libbz2-1.0.copyright": "./usr/share/doc/libbz2-1.0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/glibc/libc6_2.43-9_amd64.deb",
+      "sha256": "3fc8ff537fff1ef5f01e2d4a8d1002f912c06f3e53ef959996422da554eb70b9",
+      "bytes": 1870044,
+      "members": {
+        "renderer/lib/ld-linux-x86-64.so.2": "./usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+        "renderer/lib/libc.so.6": "./usr/lib/x86_64-linux-gnu/libc.so.6",
+        "renderer/lib/libm.so.6": "./usr/lib/x86_64-linux-gnu/libm.so.6",
+        "renderer/lib/libresolv.so.2": "./usr/lib/x86_64-linux-gnu/libresolv.so.2",
+        "renderer/notices/libc6.copyright": "./usr/share/doc/libc6/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/e/e2fsprogs/libcom-err2_1.47.2-3+b12_amd64.deb",
+      "sha256": "bd43e020b8fed399db3eebf098111f10fba4c436fff99ccad72cc7e27c9764ec",
+      "bytes": 25036,
+      "members": {
+        "renderer/lib/libcom_err.so.2": "./usr/lib/x86_64-linux-gnu/libcom_err.so.2.1",
+        "renderer/notices/libcom-err2.copyright": "./usr/share/doc/libcom-err2/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/c/curl/libcurl3t64-gnutls_8.14.1-2+deb13u7_amd64.deb",
+      "sha256": "9475c591b338b81859ee6d06bf2a9fbb01b52f184c235afa7f6e7f1652136e55",
+      "bytes": 384636,
+      "members": {
+        "renderer/lib/libcurl-gnutls.so.4": "./usr/lib/x86_64-linux-gnu/libcurl-gnutls.so.4.8.0",
+        "renderer/notices/libcurl3t64-gnutls.copyright": "./usr/share/doc/libcurl3t64-gnutls/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libd/libdeflate/libdeflate0_1.23-2_amd64.deb",
+      "sha256": "5fe37fb79d53f5c91da6ba3ac4c1a8453e1f2b1ff0e0ea45189c5338bbfdbf82",
+      "bytes": 47344,
+      "members": {
+        "renderer/lib/libdeflate.so.0": "./usr/lib/x86_64-linux-gnu/libdeflate.so.0",
+        "renderer/notices/libdeflate0.copyright": "./usr/share/doc/libdeflate0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_amd64.deb",
+      "sha256": "feff874772cae904ae4d24e917b35664952bec4b4ae9100a4edda5a7fa746832",
+      "bytes": 125744,
+      "members": {
+        "renderer/lib/libexpat.so.1": "./usr/lib/x86_64-linux-gnu/libexpat.so.1.13.0",
+        "renderer/notices/libexpat1.copyright": "./usr/share/doc/libexpat1/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libf/libffi/libffi8_3.4.8-2_amd64.deb",
+      "sha256": "0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68",
+      "bytes": 24144,
+      "members": {
+        "renderer/lib/libffi.so.8": "./usr/lib/x86_64-linux-gnu/libffi.so.8.1.4",
+        "renderer/notices/libffi8.copyright": "./usr/share/doc/libffi8/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/f/fontconfig/libfontconfig1_2.15.0-2.3_amd64.deb",
+      "sha256": "7ae91ec59857cc8e375eb2bdd371a4a69daea38f7787d06d474a847867d852b1",
+      "bytes": 391576,
+      "members": {
+        "renderer/lib/libfontconfig.so.1": "./usr/lib/x86_64-linux-gnu/libfontconfig.so.1.12.1",
+        "renderer/notices/libfontconfig1.copyright": "./usr/share/doc/libfontconfig1/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb",
+      "sha256": "b57a449c874f2cc126a48149daa27b8d1a8935fbf1609ccfe28ca1610d00ee29",
+      "bytes": 452256,
+      "members": {
+        "renderer/lib/libfreetype.so.6": "./usr/lib/x86_64-linux-gnu/libfreetype.so.6.20.2",
+        "renderer/notices/libfreetype6.copyright": "./usr/share/doc/libfreetype6/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb",
+      "sha256": "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
+      "bytes": 72772,
+      "members": {
+        "renderer/lib/libgcc_s.so.1": "./usr/lib/x86_64-linux-gnu/libgcc_s.so.1"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb",
+      "sha256": "d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622",
+      "bytes": 560220,
+      "members": {
+        "renderer/lib/libgmp.so.10": "./usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0",
+        "renderer/notices/libgmp10.copyright": "./usr/share/doc/libgmp10/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_amd64.deb",
+      "sha256": "18a8bdfd91c7e3bcb01719d55a2b56849c7160b34f1f52b1c4fdfdd41bf1352b",
+      "bytes": 1469024,
+      "members": {
+        "renderer/lib/libgnutls.so.30": "./usr/lib/x86_64-linux-gnu/libgnutls.so.30.40.3",
+        "renderer/notices/libgnutls30t64.copyright": "./usr/share/doc/libgnutls30t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libg/libgpg-error/libgpg-error0_1.51-4_amd64.deb",
+      "sha256": "22b95570fd41c113ef6f5651563b4d748292844baab1278a46eb940c1dec2322",
+      "bytes": 82108,
+      "members": {
+        "renderer/lib/libgpg-error.so.0": "./usr/lib/x86_64-linux-gnu/libgpg-error.so.0.38.0",
+        "renderer/notices/libgpg-error0.copyright": "./usr/share/doc/libgpg-error0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/gpgme1.0/libgpgme11t64_1.24.2-3_amd64.deb",
+      "sha256": "6650203af59ccf73b22cd6904fb179a799cb70d62885b19ae725c0655c04241c",
+      "bytes": 345612,
+      "members": {
+        "renderer/lib/libgpgme.so.11": "./usr/lib/x86_64-linux-gnu/libgpgme.so.11.33.2",
+        "renderer/notices/libgpgme11t64.copyright": "./usr/share/doc/libgpgme11t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/gpgme1.0/libgpgmepp6t64_1.24.2-3_amd64.deb",
+      "sha256": "81860c69f1480af6969de16845e2091dba9fca1e33732411e28437ea62e1a625",
+      "bytes": 340548,
+      "members": {
+        "renderer/lib/libgpgmepp.so.6": "./usr/lib/x86_64-linux-gnu/libgpgmepp.so.6.21.2",
+        "renderer/notices/libgpgmepp6t64.copyright": "./usr/share/doc/libgpgmepp6t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/k/krb5/libgssapi-krb5-2_1.21.3-5+deb13u1_amd64.deb",
+      "sha256": "30847c1fde4240567d7ed3aeab4f655dd591203758b857e85e824045aae70299",
+      "bytes": 138356,
+      "members": {
+        "renderer/lib/libgssapi_krb5.so.2": "./usr/lib/x86_64-linux-gnu/libgssapi_krb5.so.2.2",
+        "renderer/notices/libgssapi-krb5-2.copyright": "./usr/share/doc/libgssapi-krb5-2/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/nettle/libhogweed6t64_3.10.1-1_amd64.deb",
+      "sha256": "b059ed155115ac09da295322de48ee1ed58ef5fa45edcc9e12ff0e94636ef25f",
+      "bytes": 335240,
+      "members": {
+        "renderer/lib/libhogweed.so.6": "./usr/lib/x86_64-linux-gnu/libhogweed.so.6.10",
+        "renderer/notices/libhogweed6t64.copyright": "./usr/share/doc/libhogweed6t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libi/libidn2/libidn2-0_2.3.8-2_amd64.deb",
+      "sha256": "90b039bcdc4578f8e1c4935adf8dbb525e36a164deefdbbb8c45bac347d48278",
+      "bytes": 109096,
+      "members": {
+        "renderer/lib/libidn2.so.0": "./usr/lib/x86_64-linux-gnu/libidn2.so.0.4.0",
+        "renderer/notices/libidn2-0.copyright": "./usr/share/doc/libidn2-0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/j/jbigkit/libjbig0_2.1-6.1+b2_amd64.deb",
+      "sha256": "95cbc44561651e1b3385454df08e8f2efe84498f6963a85259be2cc2fe798709",
+      "bytes": 32116,
+      "members": {
+        "renderer/lib/libjbig.so.0": "./usr/lib/x86_64-linux-gnu/libjbig.so.0",
+        "renderer/notices/libjbig0.copyright": "./usr/share/doc/libjbig0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-4_amd64.deb",
+      "sha256": "5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f",
+      "bytes": 168152,
+      "members": {
+        "renderer/lib/libjpeg.so.62": "./usr/lib/x86_64-linux-gnu/libjpeg.so.62.3.0",
+        "renderer/notices/libjpeg62-turbo.copyright": "./usr/share/doc/libjpeg62-turbo/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/k/krb5/libk5crypto3_1.21.3-5+deb13u1_amd64.deb",
+      "sha256": "7da07ee674b47f1f0be7cc89317c25310086a1f1761217d0f72e6ae2c5a69b84",
+      "bytes": 81152,
+      "members": {
+        "renderer/lib/libk5crypto.so.3": "./usr/lib/x86_64-linux-gnu/libk5crypto.so.3.1",
+        "renderer/notices/libk5crypto3.copyright": "./usr/share/doc/libk5crypto3/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/k/keyutils/libkeyutils1_1.6.3-6_amd64.deb",
+      "sha256": "0b11ad17be0300b63ad4eeb4c6450fed24d34b7b740f23e5363dcb29ee6d5eba",
+      "bytes": 9456,
+      "members": {
+        "renderer/lib/libkeyutils.so.1": "./usr/lib/x86_64-linux-gnu/libkeyutils.so.1.10",
+        "renderer/notices/libkeyutils1.copyright": "./usr/share/doc/libkeyutils1/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/k/krb5/libkrb5-3_1.21.3-5+deb13u1_amd64.deb",
+      "sha256": "47d71d6a7f2e59b9bae5f89602397594805113b95889ad18fa703cd53abafc97",
+      "bytes": 326056,
+      "members": {
+        "renderer/lib/libkrb5.so.3": "./usr/lib/x86_64-linux-gnu/libkrb5.so.3.3",
+        "renderer/notices/libkrb5-3.copyright": "./usr/share/doc/libkrb5-3/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/k/krb5/libkrb5support0_1.21.3-5+deb13u1_amd64.deb",
+      "sha256": "3a0acd8b37955c0e102c756b52c97df2a31f67b96453c35dab70df218d309117",
+      "bytes": 33124,
+      "members": {
+        "renderer/lib/libkrb5support.so.0": "./usr/lib/x86_64-linux-gnu/libkrb5support.so.0.1",
+        "renderer/notices/libkrb5support0.copyright": "./usr/share/doc/libkrb5support0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/l/lcms2/liblcms2-2_2.16-2+deb13u2_amd64.deb",
+      "sha256": "32e53c2002ccea8c60c02779bea0ba49ac132fef702988a30d64af79b6617806",
+      "bytes": 160264,
+      "members": {
+        "renderer/lib/liblcms2.so.2": "./usr/lib/x86_64-linux-gnu/liblcms2.so.2.0.16",
+        "renderer/notices/liblcms2-2.copyright": "./usr/share/doc/liblcms2-2/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/o/openldap/libldap2_2.6.10+dfsg-1_amd64.deb",
+      "sha256": "60069e4a550ca890113fa89d3001417781b18e146ec5d637d31e368dec9909bd",
+      "bytes": 193576,
+      "members": {
+        "renderer/lib/liblber.so.2": "./usr/lib/x86_64-linux-gnu/liblber.so.2.0.200",
+        "renderer/lib/libldap.so.2": "./usr/lib/x86_64-linux-gnu/libldap.so.2.0.200",
+        "renderer/notices/libldap2.copyright": "./usr/share/doc/libldap2/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/l/lerc/liblerc4_4.0.0+ds-5_amd64.deb",
+      "sha256": "2e0c13c0ddbde12968c2c713c2e0474a5b78e90d5216031256a725e8c76aa31c",
+      "bytes": 182976,
+      "members": {
+        "renderer/lib/libLerc.so.4": "./usr/lib/x86_64-linux-gnu/libLerc.so.4",
+        "renderer/notices/liblerc4.copyright": "./usr/share/doc/liblerc4/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb",
+      "sha256": "b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec",
+      "bytes": 309696,
+      "members": {
+        "renderer/lib/liblzma.so.5": "./usr/lib/x86_64-linux-gnu/liblzma.so.5.8.1",
+        "renderer/notices/liblzma5.copyright": "./usr/share/doc/liblzma5/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/nettle/libnettle8t64_3.10.1-1_amd64.deb",
+      "sha256": "1b03d4a9cd9c8143ba50fe6396f36937e901a317d492d179f4596862c1731cfe",
+      "bytes": 305436,
+      "members": {
+        "renderer/lib/libnettle.so.8": "./usr/lib/x86_64-linux-gnu/libnettle.so.8.10",
+        "renderer/notices/libnettle8t64.copyright": "./usr/share/doc/libnettle8t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.64.0-1.1+deb13u2_amd64.deb",
+      "sha256": "a5c10b427f9dc625754a9f323b07f2a76932a10161888e6e040c8f9448c13f05",
+      "bytes": 75412,
+      "members": {
+        "renderer/lib/libnghttp2.so.14": "./usr/lib/x86_64-linux-gnu/libnghttp2.so.14.28.3",
+        "renderer/notices/libnghttp2-14.copyright": "./usr/share/doc/libnghttp2-14/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/nghttp3/libnghttp3-9_1.8.0-1_amd64.deb",
+      "sha256": "388e4c33b72829cbf0d098afdc8539fa5ba7458eddb077f5538fdb4d5538716b",
+      "bytes": 67656,
+      "members": {
+        "renderer/lib/libnghttp3.so.9": "./usr/lib/x86_64-linux-gnu/libnghttp3.so.9.2.6",
+        "renderer/notices/libnghttp3-9.copyright": "./usr/share/doc/libnghttp3-9/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/ngtcp2/libngtcp2-16_1.11.0-1+deb13u1_amd64.deb",
+      "sha256": "627eec81ebbd48c4e6091f5cd9dc5070b792b7075000eed60ab08c7daa961caf",
+      "bytes": 131904,
+      "members": {
+        "renderer/lib/libngtcp2.so.16": "./usr/lib/x86_64-linux-gnu/libngtcp2.so.16.2.9",
+        "renderer/notices/libngtcp2-16.copyright": "./usr/share/doc/libngtcp2-16/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/ngtcp2/libngtcp2-crypto-gnutls8_1.11.0-1+deb13u1_amd64.deb",
+      "sha256": "2a7f109c0c4db6a800e4661c5e5e34e1f1f83c8162482276183d1ada9da7c96c",
+      "bytes": 29524,
+      "members": {
+        "renderer/lib/libngtcp2_crypto_gnutls.so.8": "./usr/lib/x86_64-linux-gnu/libngtcp2_crypto_gnutls.so.8.2.0",
+        "renderer/notices/libngtcp2-crypto-gnutls8.copyright": "./usr/share/doc/libngtcp2-crypto-gnutls8/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/nspr/libnspr4_4.36-1_amd64.deb",
+      "sha256": "87fc2039ee89cff2b8010fa9535706b1def40031acfc52bf12197dcb3cb7b064",
+      "bytes": 109800,
+      "members": {
+        "renderer/lib/libnspr4.so": "./usr/lib/x86_64-linux-gnu/libnspr4.so",
+        "renderer/lib/libplc4.so": "./usr/lib/x86_64-linux-gnu/libplc4.so",
+        "renderer/lib/libplds4.so": "./usr/lib/x86_64-linux-gnu/libplds4.so",
+        "renderer/notices/libnspr4.copyright": "./usr/share/doc/libnspr4/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/n/nss/libnss3_3.110-1+deb13u5_amd64.deb",
+      "sha256": "7059839165c39e734ff59c712fde83ef5ea01328872819dfbabd1c08e75f3116",
+      "bytes": 1392784,
+      "members": {
+        "renderer/lib/libnss3.so": "./usr/lib/x86_64-linux-gnu/libnss3.so",
+        "renderer/lib/libnssutil3.so": "./usr/lib/x86_64-linux-gnu/libnssutil3.so",
+        "renderer/lib/libsmime3.so": "./usr/lib/x86_64-linux-gnu/libsmime3.so",
+        "renderer/notices/libnss3.copyright": "./usr/share/doc/libnss3/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/o/openjpeg2/libopenjp2-7_2.5.3-2.1~deb13u2_amd64.deb",
+      "sha256": "7ddf6360e8845853ba3c9cfaefc2ad6b92b2627eb8564a257f5f2a4c857f8748",
+      "bytes": 204616,
+      "members": {
+        "renderer/lib/libopenjp2.so.7": "./usr/lib/x86_64-linux-gnu/libopenjp2.so.2.5.3",
+        "renderer/notices/libopenjp2-7.copyright": "./usr/share/doc/libopenjp2-7/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/p/p11-kit/libp11-kit0_0.25.5-3_amd64.deb",
+      "sha256": "784bf2063e166c8bc851a32623b74ebd85c499043a9d57c5bbd64fa63447f45a",
+      "bytes": 425240,
+      "members": {
+        "renderer/lib/libp11-kit.so.0": "./usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.1",
+        "renderer/notices/libp11-kit0.copyright": "./usr/share/doc/libp11-kit0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libp/libpng1.6/libpng16-16t64_1.6.48-1+deb13u6_amd64.deb",
+      "sha256": "0f8034d1c2547760430c81e8d87e5d6acd533a3493c80cf76dbecd0343b6773c",
+      "bytes": 283368,
+      "members": {
+        "renderer/lib/libpng16.so.16": "./usr/lib/x86_64-linux-gnu/libpng16.so.16.48.0",
+        "renderer/notices/libpng16-16t64.copyright": "./usr/share/doc/libpng16-16t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/p/poppler/libpoppler147_25.03.0-5+deb13u4_amd64.deb",
+      "sha256": "2466115f6d92266415f53c5fb88348d980710880bae888d96d6e3cc3a0a1ed3b",
+      "bytes": 2036064,
+      "members": {
+        "renderer/lib/libpoppler.so.147": "./usr/lib/x86_64-linux-gnu/libpoppler.so.147.0.0",
+        "renderer/notices/libpoppler147.copyright": "./usr/share/doc/libpoppler147/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1+b1_amd64.deb",
+      "sha256": "59d42bb1f9ebc0d1776fe616efb08a7a8568b05982e00f70b03c63863db768ab",
+      "bytes": 57188,
+      "members": {
+        "renderer/lib/libpsl.so.5": "./usr/lib/x86_64-linux-gnu/libpsl.so.5.3.4",
+        "renderer/notices/libpsl5t64.copyright": "./usr/share/doc/libpsl5t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2+b5_amd64.deb",
+      "sha256": "93baa2004cbe6c8721b9e81beed078612540aef120970b4751305c51c6697368",
+      "bytes": 58840,
+      "members": {
+        "renderer/lib/librtmp.so.1": "./usr/lib/x86_64-linux-gnu/librtmp.so.1",
+        "renderer/notices/librtmp1.copyright": "./usr/share/doc/librtmp1/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9_amd64.deb",
+      "sha256": "66e49d7ae026811b49a0050f18b0325960a2625ffd1ff60d91b7844a815fa9d2",
+      "bytes": 57512,
+      "members": {
+        "renderer/lib/libsasl2.so.2": "./usr/lib/x86_64-linux-gnu/libsasl2.so.2.0.25",
+        "renderer/notices/libsasl2-2.copyright": "./usr/share/doc/libsasl2-2/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libw/libwebp/libsharpyuv0_1.5.0-0.1_amd64.deb",
+      "sha256": "51934833d909588f7761fd84362114e90d8d2d38af57edf5df5c4a705e037547",
+      "bytes": 115612,
+      "members": {
+        "renderer/lib/libsharpyuv.so.0": "./usr/lib/x86_64-linux-gnu/libsharpyuv.so.0.1.1",
+        "renderer/notices/libsharpyuv0.copyright": "./usr/share/doc/libsharpyuv0/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libs/libssh2/libssh2-1t64_1.11.1-1+deb13u2_amd64.deb",
+      "sha256": "dbb1024c192d4d292b7cfa902b96076cfe81b56a5eed4fb28da36e8bf543e49a",
+      "bytes": 245240,
+      "members": {
+        "renderer/lib/libssh2.so.1": "./usr/lib/x86_64-linux-gnu/libssh2.so.1.0.1",
+        "renderer/notices/libssh2-1t64.copyright": "./usr/share/doc/libssh2-1t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_amd64.deb",
+      "sha256": "ffefb9af363e0e4592251b2533eb06453c8e470f7772e40263c4b2129251a6d5",
+      "bytes": 2464736,
+      "members": {
+        "renderer/lib/libcrypto.so.3": "./usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+        "renderer/lib/libssl.so.3": "./usr/lib/x86_64-linux-gnu/libssl.so.3",
+        "renderer/notices/libssl3t64.copyright": "./usr/share/doc/libssl3t64/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb",
+      "sha256": "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
+      "bytes": 713628,
+      "members": {
+        "renderer/lib/libstdc++.so.6": "./usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_amd64.deb",
+      "sha256": "23fec6e06583ce2bad9b2c04c9b485e90440e259b1abf8677cd80d3ce60831ad",
+      "bytes": 50112,
+      "members": {
+        "renderer/lib/libtasn1.so.6": "./usr/lib/x86_64-linux-gnu/libtasn1.so.6.6.4",
+        "renderer/notices/libtasn1-6.copyright": "./usr/share/doc/libtasn1-6/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/t/tiff/libtiff6_4.7.0-3+deb13u3_amd64.deb",
+      "sha256": "6bb2038f36817ae1ee6d33df03917b21835dcc2e0f3e3e80a71390e83c171173",
+      "bytes": 345492,
+      "members": {
+        "renderer/lib/libtiff.so.6": "./usr/lib/x86_64-linux-gnu/libtiff.so.6.1.0",
+        "renderer/notices/libtiff6.copyright": "./usr/share/doc/libtiff6/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libu/libunistring/libunistring5_1.3-2_amd64.deb",
+      "sha256": "6dd3490bef06ea1096f32d10766b7e016cf579bfae8451d1b7df15ce05b8aa46",
+      "bytes": 476768,
+      "members": {
+        "renderer/lib/libunistring.so.5": "./usr/lib/x86_64-linux-gnu/libunistring.so.5.2.0",
+        "renderer/notices/libunistring5.copyright": "./usr/share/doc/libunistring5/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libw/libwebp/libwebp7_1.5.0-0.1_amd64.deb",
+      "sha256": "c749744b04abdd1426b0c7718e516362c03a557c5151662092d6d4f2cef6e7c1",
+      "bytes": 317856,
+      "members": {
+        "renderer/lib/libwebp.so.7": "./usr/lib/x86_64-linux-gnu/libwebp.so.7.1.10",
+        "renderer/notices/libwebp7.copyright": "./usr/share/doc/libwebp7/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_amd64.deb",
+      "sha256": "2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9",
+      "bytes": 303836,
+      "members": {
+        "renderer/lib/libzstd.so.1": "./usr/lib/x86_64-linux-gnu/libzstd.so.1.5.7",
+        "renderer/notices/libzstd1.copyright": "./usr/share/doc/libzstd1/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/p/poppler/poppler-utils_25.03.0-5+deb13u4_amd64.deb",
+      "sha256": "7b5bb3607e7fa078e002420d4e5129d7b83c5684ca6f88d229a40af3e76a7b02",
+      "bytes": 213460,
+      "members": {
+        "renderer/bin/pdfinfo": "./usr/bin/pdfinfo",
+        "renderer/bin/pdftohtml": "./usr/bin/pdftohtml",
+        "renderer/bin/pdftoppm": "./usr/bin/pdftoppm",
+        "renderer/notices/poppler-utils.copyright": "./usr/share/doc/poppler-utils/copyright"
+      }
+    },
+    {
+      "url": "https://snapshot.debian.org/archive/debian/20261210T000000Z/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+      "sha256": "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb",
+      "bytes": 88720,
+      "members": {
+        "renderer/lib/libz.so.1": "./usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
+        "renderer/notices/zlib1g.copyright": "./usr/share/doc/zlib1g/copyright"
+      }
+    }
+  ],
+  "sha256": {
+    "DejaVuSansMono.ttf": "b5babc084554ebdd142fe099d8b7c573ff161738bca913723d3e84f5c3df1c78",
+    "fonts/GoMonoNerdFontMono-Bold.ttf": "d81705c817676102170c89bc0bb4175bb4254f2ad72d4123ff927c2e4b93b230",
+    "fonts/GoMonoNerdFontMono-BoldItalic.ttf": "6fe08af7dcc9153c5ff2fd15a82079f7d6e8961dc3dd9b834dc246c312343442",
+    "fonts/GoMonoNerdFontMono-Italic.ttf": "8ea5e7d0763962b0c821778151240581f9d6ddf54bffa33016ac6a77c93fd2c0",
+    "fonts/GoMonoNerdFontMono-Regular.ttf": "6002170e222b8f9dba20ed6116b42d1ebde52cb24289cd69b3e4ad7960c40b12",
+    "fonts/IBMPlexMono-Bold.ttf": "ca403c56931baef307d20ba64b69acb71abcad61f75e66414661d57484b690ec",
+    "fonts/IBMPlexMono-BoldItalic.ttf": "0e45a5a540992163229d2a29662553f313fab391757ca2ab3dc8f4e0d9be0979",
+    "fonts/IBMPlexMono-Italic.ttf": "8ebe04c8c6cc82f0be19896ddc61d9935cdd0f027b0173c1945b8d247d7dfc2a",
+    "fonts/IBMPlexMono-Light.ttf": "f2a7e41a2bb183a1ba82b415eb176ac2dd81d2ca9fc8d2a2c23e5d413b89540e",
+    "fonts/IBMPlexMono-LightItalic.ttf": "14c3e18514d64a95b82cacf8a6d77a173fadff92c90aed9905faf9a71fa83876",
+    "fonts/IBMPlexMono-Medium.ttf": "0bede3debdea8488bbb927f8f0650d915073209734a67fe8cd5a3320b572511c",
+    "fonts/IBMPlexMono-MediumItalic.ttf": "71bd1f5f16fa0d10b101e050c67db3a2276f274e59cccfb3e9f9af3fc007a5a3",
+    "fonts/IBMPlexMono-Regular.ttf": "fe11304a5fe956d5744e9b6a246cc83d90425245e75a62230044966ca96a7f50",
+    "fonts/IBMPlexMono-SemiBold.ttf": "c9417148ce13f8fa7d2d5c9180bbc141f72aa0d814ffeb280f6904dc2b1bbd7a",
+    "fonts/IBMPlexMono-SemiBoldItalic.ttf": "7b4b32e3b8beb4fda5605a619671e61c27efc98f64fdc078ce225556f40aa8c5",
+    "fonts/IBMPlexMono-Text.ttf": "650b37d83353821b19000dc8db573e27290aa82bb3b5e7366613eaa7260ca0fe",
+    "fonts/IBMPlexMono-TextItalic.ttf": "fd037a88a0f0b29b95db086ee50450a69ac3a7cbb752ed286fca23d65711bc9c",
+    "fonts/IBMPlexSans-Bold.ttf": "9e6c74a889a700d707613d24548fe4ffa6bc59559a0689d2cf9e133bdcdafb2f",
+    "fonts/IBMPlexSans-BoldItalic.ttf": "0e3142ba2ef31fe5c02f0c6c36424f251609cd6b73880076e21c2e81931ba2b9",
+    "fonts/IBMPlexSans-Italic.ttf": "a9c6ef9942c49e49d11e11a6dacc0b3a087978757e9b22a06b8ac22a6400fb15",
+    "fonts/IBMPlexSans-Light.ttf": "2218b5f3f1fc9d3a793343f45c3be5ee7eae9584a7a52391bb8cf2d37622b3e0",
+    "fonts/IBMPlexSans-LightItalic.ttf": "54ad6d58d163b6b1f850fcbab3c46a1ed6c1ec3050524abb904c076a52c6bb1a",
+    "fonts/IBMPlexSans-Medium.ttf": "331c8639d7598b2cde62a911a71db195e30cb655cd6bdf2e324a7e984955f907",
+    "fonts/IBMPlexSans-MediumItalic.ttf": "9928852bf60d82fdbbfe30eac86bcecd611e4188f0fa4d98938560659fa99c64",
+    "fonts/IBMPlexSans-Regular.ttf": "975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5",
+    "fonts/IBMPlexSans-SemiBold.ttf": "a20caf8286023a6a7a85e40b1d2a4ae9fc3e3b1f9eda8f4c542dd4986af67bb1",
+    "fonts/IBMPlexSans-SemiBoldItalic.ttf": "147106b619423a82b40f6d64bace074ad5b786e59f48023bda69d63b1755fb82",
+    "fonts/IBMPlexSans-Text.ttf": "4abc4919d313b56a5e3ffdb249ed2450392a5df21478aa4e25ff23901398b1fb",
+    "fonts/IBMPlexSans-TextItalic.ttf": "622e67ffee610160f135c3636825625095cb112b83275ee88752648fad56d89c",
+    "fonts/IBMPlexSansCondensed-Bold.ttf": "076b434cb894c8bdd465ba8ddf2288f4ce66459fbfb61b49af2a76beb67b022d",
+    "fonts/IBMPlexSansCondensed-BoldItalic.ttf": "619b0e8cbca63f281b0d248092bc6f7cc38a7f1405f32b0b1c445ff9ee3e9988",
+    "fonts/IBMPlexSansCondensed-Italic.ttf": "746d7c1b2c3b9969d042df957d7e9aa75855ffe328f2bca9b5e5a266557763db",
+    "fonts/IBMPlexSansCondensed-Light.ttf": "c43846acebed745929732fb0d8605fe4b7cfdb62e51a8a090eec012b34ac8059",
+    "fonts/IBMPlexSansCondensed-LightItalic.ttf": "7422cf039b6e683c586724efeec154a2added5d7c13f2b923a761f791bdc2299",
+    "fonts/IBMPlexSansCondensed-Medium.ttf": "db1c6feefd95f8340b5afc41fe777746368fe863cdeb7d1d2830cd1c08f1d700",
+    "fonts/IBMPlexSansCondensed-MediumItalic.ttf": "f91be734d945b0d7cd0b384049bddb4db57638f9425836f88f50d93b87b48345",
+    "fonts/IBMPlexSansCondensed-Regular.ttf": "e65367b51f6bb698128ff0b19ec5f0732fc4adda39b633fd65943bfacb161faf",
+    "fonts/IBMPlexSansCondensed-SemiBold.ttf": "a61dbc00d9ced5cd5b3558859f904d6b91290aa19d0961d8cebd930fb833b483",
+    "fonts/IBMPlexSansCondensed-SemiBoldItalic.ttf": "8a2c91f3a4b23027807704e1e3ff06b340c1ed593a2ac9d626bf1144b3917a42",
+    "fonts/IBMPlexSansCondensed-Text.ttf": "b763f242f0a66ac5665f9e8d6d310bed32c20e5fae0170077399052be72427db",
+    "fonts/IBMPlexSansCondensed-TextItalic.ttf": "c02f2c6291b18aa6f075f93b6ecaccb1e5569a3d64d6dac5cad8fd0a5f0bdf69",
+    "fonts/IosevkaSlab-Regular.ttf": "9ba9e38f6a84ca285fd4d6c8b9697354dd58a5bae4e76750268716bf15decce3",
+    "renderer/bin/pdfinfo": "a1a371340d7b76e7d501da9136cc9256dfdb9cbdf09300520d7a3b4465343e67",
+    "renderer/bin/pdftohtml": "3b83da28af3ce535f926c6245a8fee87144b0a2c83c5e7958675e91b121d5af8",
+    "renderer/bin/pdftoppm": "f22d753dfb4c31c9f0198d608982dac5b06a3c5d9a08d7d9bf0c6004f08a1a56",
+    "renderer/bin/typst": "ad8b334d2972ccff26030c65ec1364b524fd99e7d6eedf441b3dcd1203b01d87",
+    "renderer/lib/ld-linux-x86-64.so.2": "ac71f2545a8dd69eb403138da95df1837b604543de98403e22cb3c9480a53405",
+    "renderer/lib/libLerc.so.4": "b04bc6a13a8cda1d3f60b7e8b9b69e38f8a998b3364705168510285c29719bee",
+    "renderer/lib/libassuan.so.9": "3cb64a2b25aa728b908fe9c3c11c17aeaba566c2c4ba90d82cb087b402d92207",
+    "renderer/lib/libbrotlicommon.so.1": "0697dd09666e2a080974470950075ee959f2391ecb173ceee50423f969032d79",
+    "renderer/lib/libbrotlidec.so.1": "ff4baf3141862726c25ab08cdd94bced37dcae0c6827943d3e40fc1079969814",
+    "renderer/lib/libbz2.so.1.0": "c630f057efedc12f848710d71f40283895591e5b4608539f387895c64e0553da",
+    "renderer/lib/libc.so.6": "2c364dffdcbdefadf5db6e7236586fb75aaf7715475be5f14f45f7228e2a90e0",
+    "renderer/lib/libcom_err.so.2": "dc4828400674492839b630c001db424cd38e5cecfcf46dbf705a637647e04bea",
+    "renderer/lib/libcrypto.so.3": "a4e00ad0bb09d820ba5c41672567e965d4ca03153f7842751ef243355a569805",
+    "renderer/lib/libcurl-gnutls.so.4": "66e11cde15c921f44da4b27c7b815e29bc165696fa103c632121c8277841a713",
+    "renderer/lib/libdeflate.so.0": "1f21f19cb8406b030cdf01b598ff399e084618e53164b56c813d8c2cd6e88aca",
+    "renderer/lib/libexpat.so.1": "36e7e50d21edcabed383bfddc594bb261c1c7cce456afdf23c5f53e849cda67c",
+    "renderer/lib/libffi.so.8": "922024ec5a23f7de1095b1cff2f6cbfb377b5d58cd51fd0ec2e8fe35427653e2",
+    "renderer/lib/libfontconfig.so.1": "d6344f71a0cfd5fcb154278f0be706021f75f79d1fcc973fc4ddb1dff40ab0ee",
+    "renderer/lib/libfreetype.so.6": "ed0d261ba36446b43a101662c177805035537404b6925fd097e7724c36da362a",
+    "renderer/lib/libgcc_s.so.1": "30c61ab012a4241bed033725a09b61f5fdd3bb7df95ee852d0b096520524c7af",
+    "renderer/lib/libgmp.so.10": "d15e1585c6c267296459570c8ac217ca9123044bcd4e896d2f686b32333445d2",
+    "renderer/lib/libgnutls.so.30": "4b14edde42e7cbeefd8a6d88d035e096f2e6412a535388bb1d073a1c196e2822",
+    "renderer/lib/libgpg-error.so.0": "0f791efb82fb4a48f2704bd2bebc509e97d91aeec6102f7148a9dadca1cb7594",
+    "renderer/lib/libgpgme.so.11": "04eadac3a19e7b37ac8cf4bd8a80d70722c44923a6f1b349979e1f123f80595a",
+    "renderer/lib/libgpgmepp.so.6": "2c8ce3c7cd6de04cb3fc656615291a799f03fd433548b5897b65598807157a74",
+    "renderer/lib/libgssapi_krb5.so.2": "c290f761873ebeac539911010526e1c5db86218bfcb29672760da46841741de0",
+    "renderer/lib/libhogweed.so.6": "2663d9bdca20ba67d2d72f1d4c24b6fd0a3e97d5ee23e7b739788176cf904380",
+    "renderer/lib/libidn2.so.0": "299cdc741f1dd0834a49d5cb44f3da26b1960bb110c1f521a084400d9b603cbf",
+    "renderer/lib/libjbig.so.0": "7a4ff4cd3d0012f610f9eaed154ce593c5a26aaf08993456dbb3f4ac2d23cc6c",
+    "renderer/lib/libjpeg.so.62": "0928fd49fa79e10f72eb3276f1cf603d928201a628cd78e0118a2e9c01fd2dac",
+    "renderer/lib/libk5crypto.so.3": "c4c3221d0350f882cee0430b58d5fb289a5776c684d3156964864c8a9719dff1",
+    "renderer/lib/libkeyutils.so.1": "e5d5a7450d08eff7d4bbcaac75ef2b94d3447c81a1b2ddf3ab85d2de4709a9a8",
+    "renderer/lib/libkrb5.so.3": "c4ab64e6bc2874a83e649e4439be752465da027a0041e2bb5343f81c80f0882d",
+    "renderer/lib/libkrb5support.so.0": "f559f051ee5d39f151a57d79f2cde475c484030098b0c73f9f7035b421b187c4",
+    "renderer/lib/liblber.so.2": "ca319704dd4f58b5b3fc8510738850f03f18940544ba04bebf2fa8a23a798346",
+    "renderer/lib/liblcms2.so.2": "a0afaac586186b4e6b06c157e48c49480fde35d671052ee1309f36881a4508e7",
+    "renderer/lib/libldap.so.2": "e8f34e65087f24f296fa7a65a8c65383f4a7e2b532c46e40463d4e59a206c20a",
+    "renderer/lib/liblzma.so.5": "7ca392e92ebb94b6f8ee094cbd5243185e4452377b94acc657f7ba8c8f9dda2c",
+    "renderer/lib/libm.so.6": "dee2359a5d668e61ac8f88bb98f9d4b7dcc6e08f828e8ddfca1075124cddff23",
+    "renderer/lib/libnettle.so.8": "34ac695c167a593d3587bd88592d33d53e5dc4035984f84446100962f57376fd",
+    "renderer/lib/libnghttp2.so.14": "207268890b5be3043575c97af4e08c8326a12321a8a83e7278681b6b6f7d5ea8",
+    "renderer/lib/libnghttp3.so.9": "37ecaa050c23fee92d563eec8701164505ef880c00a513cbd6d1d03beeb8fa29",
+    "renderer/lib/libngtcp2.so.16": "ac58fdb952991fdb624bcb275e9a9ded9e59228eb7a989c4d18b4339103f50d3",
+    "renderer/lib/libngtcp2_crypto_gnutls.so.8": "32ff8ebba031c45a407f0d4bb7f0f97b372089789de05e43a8d9deb97f569edf",
+    "renderer/lib/libnspr4.so": "bd0acf4c8a3e08970b0a187d4e2cbb52fefe2b5ccb9761d86b21d18d5f109830",
+    "renderer/lib/libnss3.so": "b13e6eedabfe3d1cc2aa6d3d75da9cbfe894902d22a8012fff7f1ada25b7d0ed",
+    "renderer/lib/libnssutil3.so": "17048afceb6088836f42049dfbda80d2f096fb69a65786d51af8864fe783506e",
+    "renderer/lib/libopenjp2.so.7": "aa1654c4757c8b37f744d1b12c75f19166b298c05c0c8dbcff5467e300e3da18",
+    "renderer/lib/libp11-kit.so.0": "e4ae39be74740511cf8e49e80fdfc16aeee7b822ee313793da1b78ce148ba05f",
+    "renderer/lib/libplc4.so": "6236e9a36b61830d671668d0db7311042b5b48a226702c29523a12c25906798f",
+    "renderer/lib/libplds4.so": "cb1c194a3c6c7e8e16fcc99d2b3bf1f71e35c599179bda43fa883ec23a195aef",
+    "renderer/lib/libpng16.so.16": "7dd8e62ca2f3b2b3bb642e485b1324b01950aad82eb63bad2c783ac94d80c001",
+    "renderer/lib/libpoppler.so.147": "8f199d8f320d485c8a0051676b8a0d6c6019900e5643b685afd7e304250ef340",
+    "renderer/lib/libpsl.so.5": "d9a6975db1b66ed34bdc04195a92a77b7d29b8d6affe4c35c05d7eafe5424fef",
+    "renderer/lib/libresolv.so.2": "4eb59c840171597342484b25b6bcb410e7e2139a8dafd9b9b1f9380330f349e7",
+    "renderer/lib/librtmp.so.1": "7d4c54c51f62085d79a4c96c7ad52f680f1f2e6d38ff7c8b8fa18d57f89df130",
+    "renderer/lib/libsasl2.so.2": "3f93968591811eb3972c3467c69c2968dd9cb2b51f7b7bb48de22ba8e17d13fd",
+    "renderer/lib/libsharpyuv.so.0": "36969fea33a1afb64c381f053a8870b486c41cba93e9cc4779a42687c1b391ca",
+    "renderer/lib/libsmime3.so": "959dc25a7396f70eefdccff49b246cb91224b52e5b1b4f7ab8a4879b5e070aee",
+    "renderer/lib/libssh2.so.1": "bea384b0ed8797abdba6cb31b2de38ae2a6ad38d5a1cc13fb3704863bcbb15ca",
+    "renderer/lib/libssl.so.3": "a890bcf10b78b752135a035809a10792330ff9b9c2ae3bb2239d7a08a5a6610b",
+    "renderer/lib/libstdc++.so.6": "972bb2a18b71140dab0240f8a1f68ab3fb1d56bcd4c4f824a91b70888faf5a00",
+    "renderer/lib/libtasn1.so.6": "cea637336b0855f91260714181894bcea9f345a3a97ce68d6447f6031728cabd",
+    "renderer/lib/libtiff.so.6": "7f2309b13404f98171b54c07f75ad7c54673cec26ecaa874ac5273feda916c6f",
+    "renderer/lib/libunistring.so.5": "9c200ec975ff24c0a259d4f6cf0d0fc1736d0c86da30fff3d499ad3d9a368b65",
+    "renderer/lib/libwebp.so.7": "5f547b804f9c8f70aa2d64a70d49eb406ec4e295fa0772ebcadfba719f8c8668",
+    "renderer/lib/libz.so.1": "6c13931760210e8b391b63a337dfe4071346c4ad6e3827694edb7b6989bb16dd",
+    "renderer/lib/libzstd.so.1": "27f07c9a49c2c956bcfb64cd4712976586a66facbf15fc7f09bc37413b5f2b21",
+    "renderer/notices/Apache-2.0": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "renderer/notices/Artistic": "dd90d4f42e4dcadf5a7c09eea0189d93c7b37ae560c91f0f6d5233ed3b9292a2",
+    "renderer/notices/BSD": "5d588eb3b157d52112afea935c88a7ff9efddc1e2d95a42c25d3b96ad9055008",
+    "renderer/notices/CC-BY-4.0": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
+    "renderer/notices/CC-BY-SA-4.0": "28a9529c7d0bb4dc51f4bf5c116a3d16ef247a052f7591466768ddf563fd1cf5",
+    "renderer/notices/GFDL-1.2": "2652c22ba086f92e55ae4a9f9c890ad4766ffd7814a73d318e22a597edf857a4",
+    "renderer/notices/GFDL-1.3": "110535522396708cea37c72a802c5e7e81391139f5f7985631c93ef242b206a4",
+    "renderer/notices/GPL-1": "49c007bafb5ad6dd9f9d4dae4d3ac0461975498150c05d684c551f0914ab486c",
+    "renderer/notices/GPL-2": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+    "renderer/notices/GPL-3": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "renderer/notices/Iosevka-LICENSE.md": "4ba53c7c1cb39279aae5f8d7d22054c485c71169920e5a36ed098b115e2e3c5d",
+    "renderer/notices/LGPL-2": "cc535c21133c895b56b374c8a1dc1eb948d99003ed2b47372069456b62f42b24",
+    "renderer/notices/LGPL-2.1": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+    "renderer/notices/LGPL-3": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+    "renderer/notices/MPL-1.1": "f849fc26a7a99981611a3a370e83078deb617d12a45776d6c4cada4d338be469",
+    "renderer/notices/MPL-2.0": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+    "renderer/notices/OFL-1.1": "1d361a8f8e8ce6e68457dcd93fb56e162e6baa3bbb7e7573a290d44399f6b57e",
+    "renderer/notices/gcc-14-base.copyright": "20390f8a6f3b1e4d7cb45dd8652dabb259bbef688cbad839bcdb0b9ba7252f79",
+    "renderer/notices/libassuan9.copyright": "77098ae4bd20a17039c27a742aaec873c0317793a2867332b3083509c16cfb9a",
+    "renderer/notices/libbrotli1.copyright": "24a64e5bb83d0960d1835696a1e23c0896ad6055b0ca47c66ab0eb9a766324b1",
+    "renderer/notices/libbz2-1.0.copyright": "832ed535ff3c3d025a8d2348eb1b697b89addcf2eaadbc17650262040b9145e2",
+    "renderer/notices/libc6.copyright": "5127174f575f9a82d6cd25a203f9fe1b3574fa157fb4f93e83880552ea54e4a4",
+    "renderer/notices/libcom-err2.copyright": "2041b5febdc110151ca3372d01b16b85dda1888e33f3f60fce0f59940eed7d19",
+    "renderer/notices/libcurl3t64-gnutls.copyright": "e1b7678c8443b4f8ac69350e1eefd6132339b010cc3b870675fec0c0c29779a5",
+    "renderer/notices/libdeflate0.copyright": "b08d3438a0eadaee3103fba087a3e0f639506388ed71e7e2dfbb3e3484e9742c",
+    "renderer/notices/libexpat1.copyright": "60919fe1a156395ff14511bb6ff79756c50ade2fff59ac60c9bae1d8a7fe6292",
+    "renderer/notices/libffi8.copyright": "25ee86cfccc2b7eb9a156a127f1e1b38c46c231f516ff201912223eaf62ee186",
+    "renderer/notices/libfontconfig1.copyright": "b215a61cdd3e62b5b17cc28b1852c78acb3dd38be0fb30706f7efc050dba91db",
+    "renderer/notices/libfreetype6.copyright": "acdab1506824347784d2cc0a634cfa17dbf525c0d5b4902b4ac9d0d4e1fed6c7",
+    "renderer/notices/libgmp10.copyright": "7d366aef5ba325150246de1d7820c4c9926cd27ca61a69948492b26cd3b61601",
+    "renderer/notices/libgnutls30t64.copyright": "a07e99815cf1998f1dabbc21fe199460bfa09b85ead0d56b49a32cac3d1791b5",
+    "renderer/notices/libgpg-error0.copyright": "1edb3be55cf9371e8e7a71e53fadc2a3d33b44d7d7f15c78a7669c92ce0fade2",
+    "renderer/notices/libgpgme11t64.copyright": "634b667cb8c01f73d9d59ce522faee9f6c7e910f431b084e247d5e07634cbb03",
+    "renderer/notices/libgpgmepp6t64.copyright": "634b667cb8c01f73d9d59ce522faee9f6c7e910f431b084e247d5e07634cbb03",
+    "renderer/notices/libgssapi-krb5-2.copyright": "936728f4181718f42951b881c1e8f1386bf6b2723c4fbc533c374d6f42c71816",
+    "renderer/notices/libhogweed6t64.copyright": "344396197142cd506468b20029ea5722d507c980129bb3db4af02424ed6f39c6",
+    "renderer/notices/libidn2-0.copyright": "32df8170a3c5e55c553f684576a2911e6a0611320ccd7fd65f7dceae26be61ee",
+    "renderer/notices/libjbig0.copyright": "89ab20c324a191652e94598f2144a65442faed4f14f77bbd10516130ee20f05a",
+    "renderer/notices/libjpeg62-turbo.copyright": "3821184e23385bf2cdc01f56bd999b34036fc3aa03d5135d41680374eb81bf8a",
+    "renderer/notices/libk5crypto3.copyright": "936728f4181718f42951b881c1e8f1386bf6b2723c4fbc533c374d6f42c71816",
+    "renderer/notices/libkeyutils1.copyright": "73f5682b0466f41cea2b9b7f1ff8a8052464f6c09fb29eeac4490512af09bd50",
+    "renderer/notices/libkrb5-3.copyright": "936728f4181718f42951b881c1e8f1386bf6b2723c4fbc533c374d6f42c71816",
+    "renderer/notices/libkrb5support0.copyright": "936728f4181718f42951b881c1e8f1386bf6b2723c4fbc533c374d6f42c71816",
+    "renderer/notices/liblcms2-2.copyright": "420fd2c72204652c08a48548a0d1002edab3d9b180d3c416578c61f74092f460",
+    "renderer/notices/libldap2.copyright": "2656a8ac4f2fda614be8fe6fd7f649665a6ca3abcf19f6ac125e2ff165b60939",
+    "renderer/notices/liblerc4.copyright": "6e694f6e6063e7b1ffb5f723ce4e696aa015944cf1b4d15e8f3ea7e90417a71d",
+    "renderer/notices/liblzma5.copyright": "d755588e2d89d7845d0d4e718ac45d49ae9fc53cec4540af105963c20598f9d7",
+    "renderer/notices/libnettle8t64.copyright": "344396197142cd506468b20029ea5722d507c980129bb3db4af02424ed6f39c6",
+    "renderer/notices/libnghttp2-14.copyright": "a34ae32a5eba61e535835a8de7c398f47e420247d339bc400a3b9c618ba29a3d",
+    "renderer/notices/libnghttp3-9.copyright": "e66d68610e086493b2dcf19539793786017922591dee5d0795b57e4219e5cc91",
+    "renderer/notices/libngtcp2-16.copyright": "e192f8ca275520fbd3f2f75251483cbf208ef6bd8759d6b736b8fc0b59f8fb55",
+    "renderer/notices/libngtcp2-crypto-gnutls8.copyright": "e192f8ca275520fbd3f2f75251483cbf208ef6bd8759d6b736b8fc0b59f8fb55",
+    "renderer/notices/libnspr4.copyright": "3c4fcc131809b2b6993513bfe4cf6f1ede391ec84f1d5ceca78fb75537b22452",
+    "renderer/notices/libnss3.copyright": "3f450f9453233852b3a469a36a897cc68fb87be3e8b3a5ba64f63a7904528408",
+    "renderer/notices/libopenjp2-7.copyright": "ba3ae385ad2337d6cfc862e280a9f155bb421b43f6ee47e77ebcaaf24e992151",
+    "renderer/notices/libp11-kit0.copyright": "008107de203c9f89a6c71b625fb47e10074c6b7ccb0e310694014d4551f67b2b",
+    "renderer/notices/libpng16-16t64.copyright": "7e729164c60950b2b57f1712d82a051c9ba54f421c9b69815d9e4686ddc5709b",
+    "renderer/notices/libpoppler147.copyright": "484de4197d7d27f12f5b18df19e557808fa0bbbd060004bd56385c5f7cbfd880",
+    "renderer/notices/libpsl5t64.copyright": "bbafb0cf52d34465fc69f5ffd22d724224f6a2f28402c88b045c69d88af06aaf",
+    "renderer/notices/librtmp1.copyright": "4302abcc1ea1b6cbe8d19c79b892acf78878030220210707c19006828866207c",
+    "renderer/notices/libsasl2-2.copyright": "ddb128a81d3a140ef5b3574ae000a1a50d0cb9a2ec59917121a155f91b670166",
+    "renderer/notices/libsharpyuv0.copyright": "725344c9200f6e6dad88d1ea88add2d673cdf1d8fbc3961bcd2693ab0c26d30d",
+    "renderer/notices/libssh2-1t64.copyright": "fb5d6b7a53710b6ba04e412a016d222a3e56b9d6e1a2572a8ffc2eae05e6acfb",
+    "renderer/notices/libssl3t64.copyright": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35",
+    "renderer/notices/libtasn1-6.copyright": "5f9f7b538d221104bdb561ae80fd794ec5f813eb8fd04650293bddcc0f856e7d",
+    "renderer/notices/libtiff6.copyright": "d73e31b03a0d7a515851601c19fee5792c7db03a312efacae146ddf9c91f86f1",
+    "renderer/notices/libunistring5.copyright": "a585cd2cc2a5fcb8e58f12c7a710a35e06e5b897c59cd5ae4a7d835f0b49eae3",
+    "renderer/notices/libwebp7.copyright": "725344c9200f6e6dad88d1ea88add2d673cdf1d8fbc3961bcd2693ab0c26d30d",
+    "renderer/notices/libzstd1.copyright": "5cec9fef4d3fa7e0371fbef4ec3fc416e0105dc2a9922117f84e825cb11f50f8",
+    "renderer/notices/nerd-fonts-LICENSE": "1f6ad4edae6479aaace3112ede5279a23284ae54b2a34db66357aef5f64df160",
+    "renderer/notices/nerd-fonts-license-audit.md": "c2a3f634fa1e5001912f4f19a42fa86fdef5654691b70000f936089325aa404f",
+    "renderer/notices/poppler-utils.copyright": "484de4197d7d27f12f5b18df19e557808fa0bbbd060004bd56385c5f7cbfd880",
+    "renderer/notices/ttf-dejavu.txt": "7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93",
+    "renderer/notices/ttf-go-nerd.txt": "dc588a7ba9130043b67c2380cc03cc6644ed3557f6d5e8589b96acba1c64e343",
+    "renderer/notices/ttf-ibm-plex.txt": "91c25c350d3cac39da2736d74f7ba37ef648f5237a4e330a240615bc8d8c4360",
+    "renderer/notices/typst-LICENSE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    "renderer/notices/typst-NOTICE": "1778244777547c281b6f5fa9fc0c18ab21f8d4491c803f64e09046800f5fcb26",
+    "renderer/notices/zlib1g.copyright": "9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6"
+  }
+}

@@ -30,8 +30,8 @@ from competition.broadsheet.scripts.score_cohort3_sheets import pinned_renderer,
 PROMPT = Path(__file__).resolve().parents[1] / "prompts/tersheet/v0.3.5.kos"
 END_TURN = "<|content_model_end_sampling|>"
 RETENTION = "std_retention_200"
-BATCH_SIZES = {"tersheet": 16, RETENTION: 32}
 SHEET_BATCH = 8
+BATCH_SIZES = {"tersheet": SHEET_BATCH, RETENTION: 32}
 SEEDS = (17, 42, 73)
 TEMPERATURE = 0.7
 SHEET_LIMIT, RETENTION_LIMIT = 3072, 1024
@@ -354,8 +354,8 @@ def across_seeds(reports):
     }
 
 
-def add_batch_arguments(parser, *, single=False):
-    parser.add_argument("--tersheet-batch-size", type=int, default=SHEET_BATCH if single else BATCH_SIZES["tersheet"])
+def add_batch_arguments(parser):
+    parser.add_argument("--tersheet-batch-size", type=int, default=SHEET_BATCH)
     parser.add_argument("--retention-batch-size", type=int, default=BATCH_SIZES[RETENTION])
 
 
@@ -394,7 +394,7 @@ def main(argv=None, *, single=False):
         help="fetch the pinned public base anonymously",
     )
     parser.add_argument("--out-dir", type=Path, required=True, help="new output directory")
-    parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda" if single else "cpu")
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda", help="CPU is for eager fixtures only")
     parser.add_argument("--temperature", type=float, default=TEMPERATURE, help="0 selects greedy decoding")
     parser.add_argument("--tersheet-limit", type=int, default=SHEET_LIMIT)
     parser.add_argument("--retention-limit", type=int, default=RETENTION_LIMIT)
@@ -404,7 +404,7 @@ def main(argv=None, *, single=False):
         "--font-dir", type=Path, required=True, help="directory containing the pinned Cohort-3 font pack"
     )
     parser.add_argument("--figure-mono-font", type=Path, help="pinned DejaVuSansMono.ttf if absent from system fonts")
-    add_batch_arguments(parser, single=single)
+    add_batch_arguments(parser)
     args = parser.parse_args(argv)
     args.seeds = [args.seed] if args.seed is not None else (args.seeds or ([42] if single else list(SEEDS)))
     batch_sizes = batch_sizes_from(args, parser)
@@ -496,13 +496,7 @@ def fetch_public_files(repo_id, revision, cache_dir, files, *, repo_type):
 
 
 def run_generation(args, batch_sizes, sheets, items, renderer):
-    import torch  # noqa: PLC0415 -- optional for saved prediction scoring
-
-    from competition.broadsheet.loop_adapter import (  # noqa: PLC0415 -- optional for saved prediction scoring
-        load_adapter_view,
-        load_pristine_base,
-        read_loop_adapter,
-    )
+    from competition.broadsheet.loop_adapter import read_loop_adapter  # noqa: PLC0415 -- optional for saved scores
 
     adapter_path = args.adapter
     if args.adapter_repo:
@@ -516,20 +510,31 @@ def run_generation(args, batch_sizes, sheets, items, renderer):
     spec = read_loop_adapter(adapter_path) if adapter_path else None
     if spec and (spec.base_name, spec.revision) != (MODEL, REVISION):
         raise ValueError("Checkpoint must be pinned to the same stock Mini revision")
+    with full.offline_base(args.cache_dir, fetch=args.fetch):
+        evaluate_models(args, batch_sizes, sheets, items, renderer, spec)
+
+
+def evaluate_models(args, batch_sizes, sheets, items, renderer, spec):
+    import torch  # noqa: PLC0415 -- optional for saved prediction scoring
+
+    from competition.broadsheet.loop_adapter import (  # noqa: PLC0415 -- optional for saved prediction scoring
+        load_adapter_view,
+        load_pristine_base,
+    )
+
     manifest = spec.manifest if spec and spec.manifest else {}
     dtype = manifest.get("dtype", "float32" if args.device == "cpu" else "bfloat16")
     grouped = manifest.get("use_grouped_gemm", args.device == "cuda")
     attention = manifest.get("attn_implementation", "eager" if args.device == "cpu" else "sdpa")
     options = {"dtype": getattr(torch, dtype), "use_grouped_gemm": grouped}
-    with full.offline_base(args.cache_dir, fetch=args.fetch):
-        base, tokenizer = load_pristine_base(
-            MODEL,
-            REVISION,
-            text_only=bool(spec and spec.text_only),
-            device=args.device,
-            attn_implementation=attention,
-            **options,
-        )
+    base, tokenizer = load_pristine_base(
+        MODEL,
+        REVISION,
+        text_only=bool(spec and spec.text_only),
+        device=args.device,
+        attn_implementation=attention,
+        **options,
+    )
     tokenizer.pad_token = "<|endoftext|>"
     prompts = {"tersheet": prepare(tokenizer, sheets), RETENTION: prepare(tokenizer, items)}
     limits = {"tersheet": args.tersheet_limit, RETENTION: args.retention_limit}

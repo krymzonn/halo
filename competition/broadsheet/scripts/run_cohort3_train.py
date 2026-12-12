@@ -24,7 +24,7 @@ SHEETS_SHA = suite.SHEETS_SHA
 RETENTION_SHA = suite.RETENTION_SHA
 STAGE_SHA = "d48fdd9cfeb836270184220d38d82c9a05b9db1ac1b7bb60ba41136417128b03"
 # SHA-256 over the five binary digests below, audited together against both suites.
-AUDITED_RELEASE_SHA = "7a10a53dc80960ab69ef80aa7a5aab40212409bfbd2509af62f7c323cccbf823"
+AUDITED_RELEASE_SHA = "7424cac7d6ae117bbaede17fc9b52903a80f011ef79ec6bf6146b85a93680823"
 ARMS = {arm.name: arm for arm in (full.CONTROL, full.G64_SUBPASS_L11)}
 TOTALS = {full.CONTROL.name: 22_855_680, full.G64_SUBPASS_L11.name: 30_712_980}
 
@@ -207,21 +207,21 @@ def run_training(args, arm, rows, packed, pack, plan):
         base, tokenizer = load_pristine_base(
             full.MODEL, full.REVISION, device="cuda", attn_implementation="sdpa", **runtime
         )
-    tokenizer.pad_token = "<|endoftext|>"
-    require(
-        plan["max_seq_length"] <= resolve_model_context_window(base, tokenizer)
-        and is_document_isolating_attn_implementation(effective_attn_implementation(base.config)),
-        "Invalid training context or packed attention backend",
-    )
-    batches = full.packed_examples(
-        rows, tokenizer, base.config, base.generation_config, plan["max_seq_length"], pack, packed
-    )
-    artifacts = full.Artifacts(args.out_dir)
-    artifacts.write("run.json", full.json_bytes(plan))
-    with TemporaryDirectory(dir=args.scratch_dir) as scratch:
-        started = monotonic()
-        train_adapter(base, tokenizer, arm, batches, plan, runtime, deadline, Path(scratch), artifacts)
-        elapsed = monotonic() - started
+        tokenizer.pad_token = "<|endoftext|>"
+        require(
+            plan["max_seq_length"] <= resolve_model_context_window(base, tokenizer)
+            and is_document_isolating_attn_implementation(effective_attn_implementation(base.config)),
+            "Invalid training context or packed attention backend",
+        )
+        batches = full.packed_examples(
+            rows, tokenizer, base.config, base.generation_config, plan["max_seq_length"], pack, packed
+        )
+        artifacts = full.Artifacts(args.out_dir)
+        artifacts.write("run.json", full.json_bytes(plan))
+        with TemporaryDirectory(dir=args.scratch_dir) as scratch:
+            started = monotonic()
+            train_adapter(base, tokenizer, arm, batches, plan, runtime, deadline, Path(scratch), artifacts)
+            elapsed = monotonic() - started
     artifacts.write("COMPLETE.json", full.json_bytes({"sha256": artifacts.hashes, "training_seconds": elapsed}))
 
 

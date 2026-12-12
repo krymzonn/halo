@@ -10,17 +10,18 @@ from competition.broadsheet.scripts.build_rehearsal_200 import OverlapIndex, aud
 from competition.broadsheet.scripts.eval_cohort3_suite import RETENTION_SHA, SHEETS_SHA
 from competition.broadsheet.scripts.run_tersheet_v3_full import require
 
-PAIRS_SHA = "5c199ebafb190ef62a3a79a20e345406e8a9e522b308f28851b70523a584f6d6"
+# Public buckets omit WC receipt identifiers; model inputs and pair weights are unchanged.
+PAIRS_SHA = "25115c72ca43cf01770cafe35e64a00210b61247865043224f66adbe853b1df8"
 REHEARSAL_SHA = "8da07a4c3e8d2dd492ca145683a5308fa149a7bd6d73017b6ef01d113454196b"
 REHEARSAL_200_SHA = "47cb16f3b5c0c62c36ffdcf421be584a522a2ede09189f5144cc23bcd418e2ad"
 PAIR_COUNT, REHEARSAL_COUNT = 90, 241
 PAIRS_NAME, REHEARSAL_NAME = "pairs_cohort3_stage2.jsonl", "rehearsal_stage2.jsonl"
 BUCKETS = (
     ("bucket_a_tool_onpolicy.jsonl", 47, "10e129a555177a8bd1e8b291ec4a882e949cb4458aad89f737140a58a0c11e53"),
-    ("bucket_b_r2_cohort3.jsonl", 20, "a282ccaebca3fbec09bbc98472781741dfb278a39ed7add3ca3a3ade7aad4129"),
+    ("bucket_b_r2_cohort3.jsonl", 20, "02cd383ed0c31ed3085b2bce47f72a68b0c0c9e4a56d951414c1f48d2dfc0be4"),
     ("bucket_b_v5_long_onpolicy.jsonl", 8, "93c29bf64389506982eb414c65ea1d0fc5c24eabb72f7fc024dea4c665593bae"),
     ("bucket_b_layout.jsonl", 3, "c62aece3c2ff174fac2a41717672670dd7c985c0a105f19b56ebd473a5ab78e2"),
-    ("bucket_c_factual_wc.jsonl", 12, "b907230e0153fb5f7e39e91aff6361a0d719871d9ca5b893dda5568e02a9aaed"),
+    ("bucket_c_factual_wc.jsonl", 12, "30e43db2509358e36a50601464a88e89fc90a035f216e63bb50ce3dfc94a198e"),
 )
 
 

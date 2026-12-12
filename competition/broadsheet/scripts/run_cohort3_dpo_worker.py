@@ -62,17 +62,17 @@ def train_worker(parent, arm, snapshot, pairs, rehearsal, rows, plan, scratch, a
         base, tokenizer = load_pristine_base(
             full.MODEL, full.REVISION, device="cuda", attn_implementation="sdpa", **runtime
         )
-    require(
-        effective_attn_implementation(base.config) == INKLING2_RELATIVE_FLEX
-        and resolve_model_context_window(base, tokenizer) >= dpo.CAP,
-        "Invalid attention backend or training context",
-    )
-    tokenizer.pad_token = "<|endoftext|>"
-    model = full.resume_adapter_view(base, arm, parent, **runtime)
-    torch.manual_seed(full.TRAIN_SEED)
-    torch.cuda.reset_peak_memory_stats()
-    started = monotonic()
-    dpo.train(model, tokenizer, pairs, rehearsal, rows, plan, scratch, artifacts, deadline)
+        require(
+            effective_attn_implementation(base.config) == INKLING2_RELATIVE_FLEX
+            and resolve_model_context_window(base, tokenizer) >= dpo.CAP,
+            "Invalid attention backend or training context",
+        )
+        tokenizer.pad_token = "<|endoftext|>"
+        model = full.resume_adapter_view(base, arm, parent, **runtime)
+        torch.manual_seed(full.TRAIN_SEED)
+        torch.cuda.reset_peak_memory_stats()
+        started = monotonic()
+        dpo.train(model, tokenizer, pairs, rehearsal, rows, plan, scratch, artifacts, deadline)
     return {
         "training_seconds": monotonic() - started,
         "peak_allocated_bytes": torch.cuda.max_memory_allocated(),

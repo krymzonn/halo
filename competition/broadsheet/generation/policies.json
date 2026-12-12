@@ -1,0 +1,28 @@
+{
+  "inline_policies": [
+    {
+      "external_id": "tersheet-v3-unsupported-fact",
+      "name": "tersheet-v3-unsupported-fact",
+      "flagged_content": "A concrete number, date, named entity, or chart data point asserted by the assistant's sheet has no basis in the preceding user's source excerpt. Check the claimed fact, not merely word overlap.",
+      "allowed_content": "Source-grounded rounding, aliases, arithmetic differences and unit conversion. Do not treat axis ticks, zero-based edge indices, page furniture or generic descriptive headings as independent observations. Use the binding policy for an existing source value attached to the wrong subject."
+    },
+    {
+      "external_id": "tersheet-v3-wrong-binding",
+      "name": "tersheet-v3-wrong-binding",
+      "flagged_content": "Relative to the preceding user's source excerpt the assistant's sheet assigns an observation, event time, sign or unit to the wrong entity, row or series, or reverses a directed flow, sequence, dependency or causal relationship. In a flow record an edge [i,j] goes from nodes[i] to nodes[j], indexed from zero.",
+      "allowed_content": "Correctly bound facts after reordering rows, converting units or subtracting two source values. A qualitative organizing diagram may summarize related ideas without claiming physical transport or causation."
+    },
+    {
+      "external_id": "tersheet-v3-lost-qualifier",
+      "name": "tersheet-v3-lost-qualifier",
+      "flagged_content": "Compared with the user's source, the assistant changes a retained claim by dropping a material bound, comparator, denominator, attribution, uncertainty, population, trial condition or time window: e.g. reports '<10%' as '10%' or a slow-run result as the result for all runs.",
+      "allowed_content": "Read headings, captions and neighboring labels together; a qualifier can appear once for a whole section or figure. Selection of a subset of facts and omission of unrelated detail are allowed."
+    },
+    {
+      "external_id": "tersheet-v3-off-source-claim",
+      "name": "tersheet-v3-off-source-claim",
+      "flagged_content": "The assistant's prose, chart interpretation or caption makes a substantive assertion beyond the preceding user's source: invents an explanation or outcome, exaggerates a result, or promotes a proposal or association to an established causal finding.",
+      "allowed_content": "Faithful synthesis, editorial titles, narrower focus, supported implications and paraphrase. Text and plot JSON describe the same sheet; repetition, PDF line breaks and stylistic choices are not factual errors."
+    }
+  ]
+}
