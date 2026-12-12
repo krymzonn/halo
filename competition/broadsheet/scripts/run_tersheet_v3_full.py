@@ -9,7 +9,6 @@ import math
 import os
 import re
 import shutil
-import subprocess
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -24,15 +23,8 @@ HALO = Path(__file__).resolve().parents[3]
 MAX_TTL, SHUTDOWN_SECONDS = 86_400, 30
 STAGE_HALO_COMMIT = "ae9ea2811c9022c06f3c741a33467e73c7bdcee9"
 HALO_COMMIT = "bbdc84c4214aaaf64a474a637fd17dd9c7dba827"
-SOURCE_PATHS = (
-    "halo",
-    "competition/broadsheet/scripts",
-    "competition/broadsheet/loop_adapter.py",
-    "jinja-templates",
-    "pyproject.toml",
-    "competition/configs/inkling2-E_blap.yaml",
-)
-SOURCE_SHA = "17a464e2c6a1316b12a09d3c9c7859bb6d8fad4f53fb61ab5869f0d8508100d1"
+ARCHIVE_SHA = "17a464e2c6a1316b12a09d3c9c7859bb6d8fad4f53fb61ab5869f0d8508100d1"
+SOURCE_SHA = "7f19da84b5270c128e6cb4b72f70896a5e01ca40e4a88d515bd94c26e1c6b3c6"
 SNAPSHOT_PATH = Path(f"models--thinkingmachines--Inkling-2-Mini/snapshots/{REVISION}")
 SNAPSHOT_SHA = {
     "config.json": "a7a349601f0984c4abf999c480ef775d8567d21f5f84b4e8a3e035b44f288dc2",
@@ -100,6 +92,11 @@ G64_SUBPASS_L11 = replace(
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def verify_training_gpu(cuda):
+    require(cuda.device_count() == 1, "Select exactly one training GPU with CUDA_VISIBLE_DEVICES")
+    require(cuda.get_device_properties(0).total_memory >= 130 * 1024**3, "Training requires at least 130 GiB of VRAM")
 
 
 def sha256(payload):
@@ -207,15 +204,16 @@ def offline_base(cache_dir=None, *, fetch=False):
 
 
 def verify_halo_source():
-    """Verify the historical source archive and the runtime code in this checkout."""
-    git = ["git", "-C", str(HALO)]
-    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
-    archive = subprocess.check_output([*git, "archive", HALO_COMMIT, *SOURCE_PATHS], env=env)
-    require(sha256(archive) == SOURCE_SHA, "Pinned Halo source archive differs")
-    runtime = ("halo", "jinja-templates", "pyproject.toml", "competition/broadsheet/loop_adapter.py")
-    changed = subprocess.check_output([*git, "diff", "--name-only", HALO_COMMIT, "--", *runtime], env=env)
-    untracked = subprocess.check_output([*git, "ls-files", "--others", "--exclude-standard", "--", *runtime], env=env)
-    require(not changed and not untracked, "Runtime source differs from the pinned Halo revision")
+    """Check runtime paths and bytes against HALO_COMMIT without requiring Git objects."""
+    names = ["pyproject.toml", "competition/broadsheet/loop_adapter.py"]
+    for folder in ("halo", "jinja-templates"):
+        for path in (HALO / folder).rglob("*"):
+            if "__pycache__" not in path.parts and not path.is_dir():
+                names.append(path.relative_to(HALO).as_posix())
+    digest = hashlib.sha256()
+    for name in sorted(names):
+        digest.update(name.encode() + b"\0" + bytes.fromhex(file_sha(HALO / name)))
+    require(digest.hexdigest() == SOURCE_SHA, "Runtime source differs from the pinned Halo revision")
 
 
 def parameter_counts(config, arm):

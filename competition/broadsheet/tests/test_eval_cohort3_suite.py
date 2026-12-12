@@ -136,7 +136,7 @@ def test_seeded_driver_identity_and_reports(tiny_mini, tmp_path, monkeypatch):  
     monkeypatch.setattr(loop_adapter, "load_pristine_base", lambda *args, **kwargs: (tiny_mini, tokenizer))
     monkeypatch.setattr(suite.full, "offline_base", lambda *args, **kwargs: nullcontext())
     # Decoded fixture tokens cannot render a sheet. The separate scorer tests use real PDFs.
-    monkeypatch.setattr(suite, "pinned_renderer", lambda *args: nullcontext((None, None, {})))
+    monkeypatch.setattr(suite, "pinned_renderer", Mock(return_value=nullcontext((None, None, {}))))
     sheet_path = tmp_path / "sheet.jsonl"
     sheet_path.write_text(json.dumps({"id": "short", "messages": [{"role": "user", "content": "word1"}]}) + "\n")
     messages = [{"role": "user", "content": "word2 word3"}]
@@ -149,6 +149,8 @@ def test_seeded_driver_identity_and_reports(tiny_mini, tmp_path, monkeypatch):  
     rows = [{"id": skill, "skill": skill, "messages": messages, "grader": grader} for skill, grader in graders.items()]
     retention_path = tmp_path / "retention.jsonl"
     retention_path.write_bytes(suite.jsonl_bytes(rows))
+    monkeypatch.setattr(suite, "SHEETS_SHA", suite.file_sha256(sheet_path))
+    monkeypatch.setattr(suite, "RETENTION_SHA", suite.file_sha256(retention_path))
     for mode in ("on", "off"):
         suite.main(
             [
@@ -208,7 +210,8 @@ def test_seeded_driver_identity_and_reports(tiny_mini, tmp_path, monkeypatch):  
 
 
 @pytest.mark.parametrize("candidate", ["stock", "local", "hub"])
-def test_eval_only_runs_one_model_and_seed(candidate, tmp_path, monkeypatch):
+@pytest.mark.parametrize("fresh", [False, True])
+def test_eval_only_runs_one_model_and_seed(candidate, fresh, tmp_path, monkeypatch):
     sheet_path = tmp_path / "sheet.jsonl"
     sheet_path.write_text('{"id":"sheet","title":"Fixture","source":"Source text"}\n')
     retention_path = tmp_path / "retention.jsonl"
@@ -218,9 +221,10 @@ def test_eval_only_runs_one_model_and_seed(candidate, tmp_path, monkeypatch):
             for s in suite.general.SKILLS
         )
     )
-    monkeypatch.setattr(suite, "SHEETS_SHA", suite.file_sha256(sheet_path))
+    if not fresh:
+        monkeypatch.setattr(suite, "SHEETS_SHA", suite.file_sha256(sheet_path))
     monkeypatch.setattr(suite, "RETENTION_SHA", suite.file_sha256(retention_path))
-    monkeypatch.setattr(suite, "pinned_renderer", lambda *args: nullcontext())
+    monkeypatch.setattr(suite, "pinned_renderer", Mock(return_value=nullcontext()))
     monkeypatch.setattr(suite, "prepare", lambda *args: [])
     cache = tmp_path / "hub"
     offline = Mock(return_value=nullcontext())
@@ -256,7 +260,7 @@ def test_eval_only_runs_one_model_and_seed(candidate, tmp_path, monkeypatch):
     out = tmp_path / "out"
     args = [
         "--eval-only",
-        "--tersheet",
+        "--fresh-tersheet" if fresh else "--tersheet",
         str(sheet_path),
         "--retention",
         str(retention_path),
@@ -266,7 +270,6 @@ def test_eval_only_runs_one_model_and_seed(candidate, tmp_path, monkeypatch):
         "17",
         "--cache-dir",
         str(cache),
-        "--fetch",
         "--out-dir",
         str(out),
     ]
@@ -274,7 +277,7 @@ def test_eval_only_runs_one_model_and_seed(candidate, tmp_path, monkeypatch):
         args.extend(("--adapter", str(checkpoint), "--skip-stock"))
     elif candidate == "hub":
         args.extend(("--adapter-repo", "org/fixture", "--adapter-revision", revision))
-    run_cohort3_train.main(args)
+    (suite.main if fresh else run_cohort3_train.main)(args)
     adapted = candidate != "stock"
     offline.assert_called_once_with(cache, fetch=True)
     load_base.assert_called_once()
@@ -291,7 +294,29 @@ def test_eval_only_runs_one_model_and_seed(candidate, tmp_path, monkeypatch):
     assert score.call_args.kwargs["seed"] == 17
     assert score.call_args.kwargs["batch_sizes"] == {"tersheet": 8, suite.RETENTION: 32}
     summary = json.loads((out / "summary.json").read_text())
+    assert summary["fresh_tersheet"] is fresh
+    assert summary["sha256"]["tersheet"] == suite.file_sha256(sheet_path)
     assert list(summary["runs"]) == [f"{'adapter' if adapted else 'stock'}/seed-17"]
+
+
+def test_fresh_relaxes_only_sheet_digest(tmp_path, monkeypatch):
+    sheet, retention = tmp_path / "eval_48.jsonl", tmp_path / "std_retention_200.jsonl"
+    sheet.write_text('{"id":"new","title":"Title","source":"Excerpt","tools":[{}],"messages":[]}\n')
+    retention.write_text("{}\n")
+    monkeypatch.setattr(suite, "RETENTION_SHA", suite.file_sha256(retention))
+    with pytest.raises(ValueError, match="eval_48"):
+        suite.verify_eval_inputs(sheet, retention, suite.PROMPT)
+    assert suite.verify_eval_inputs(sheet, retention, suite.PROMPT, fresh=True) == suite.file_sha256(sheet)
+    row = suite.load_sheets(sheet, "Contract", fresh=True)["new"]
+    assert row["messages"][-1]["content"] == "Source: Wikipedia, Title\n\nExcerpt" and "tools" not in row
+    with pytest.raises(ValueError, match="eval_48"):
+        suite.verify_eval_inputs(sheet, retention, sheet, fresh=True)
+    retention.write_text("changed")
+    with pytest.raises(ValueError, match="std_retention"):
+        suite.verify_eval_inputs(sheet, retention, suite.PROMPT, fresh=True)
+    sheet.write_text('{"id":"new","messages":[]}\n')
+    with pytest.raises(ValueError, match="title and source"):
+        suite.load_sheets(sheet, "Contract", fresh=True)
 
 
 def test_pluggable_raw_and_chat_inputs(tmp_path):

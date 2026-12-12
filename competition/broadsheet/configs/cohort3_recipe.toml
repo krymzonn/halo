@@ -4,6 +4,7 @@
 image = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 runtime_commit = "bbdc84c4214aaaf64a474a637fd17dd9c7dba827"
 runtime_archive_sha256 = "17a464e2c6a1316b12a09d3c9c7859bb6d8fad4f53fb61ab5869f0d8508100d1"
+runtime_tree_sha256 = "7f19da84b5270c128e6cb4b72f70896a5e01ca40e4a88d515bd94c26e1c6b3c6"
 packing_commit = "ae9ea2811c9022c06f3c741a33467e73c7bdcee9"
 
 [model]

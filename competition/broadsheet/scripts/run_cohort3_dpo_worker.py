@@ -8,12 +8,13 @@ import re
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 from competition.broadsheet.scripts import build_cohort3_stage2 as stage2
 from competition.broadsheet.scripts import run_cohort3_train as cohort
 from competition.broadsheet.scripts import run_tersheet_dpo as dpo
 from competition.broadsheet.scripts import run_tersheet_v3_full as full
-from competition.broadsheet.scripts.eval_cohort3_suite import PROMPT, PROMPT_SHA, SHEETS_SHA
+from competition.broadsheet.scripts.eval_cohort3_suite import PROMPT_SHA, SHEETS_SHA
 from competition.broadsheet.scripts.run_tersheet_v3_full import require
 
 PARENT_SHA = "0b11a1bda6d4c045d73f272a3be227edcb4d8481f11ce872b224cecff48f210d"
@@ -22,6 +23,9 @@ PARENT_FILES = {
     "adapter_model.safetensors": "adapter_weights_sha256",
 }
 GRAD_ACCUM = 4
+EPOCHS = 2
+REHEARSAL_WEIGHT = 0.25
+LEARNING_RATE = 5e-6
 STAGE2_TTL = 5100
 
 
@@ -52,7 +56,7 @@ def train_worker(parent, arm, snapshot, pairs, rehearsal, rows, plan, scratch, a
     from halo.models.attention.selection import INKLING2_RELATIVE_FLEX, effective_attn_implementation  # noqa: PLC0415
     from halo.models.introspection.context_window import resolve_model_context_window  # noqa: PLC0415
 
-    require(torch.cuda.device_count() == 1 and "H200" in torch.cuda.get_device_name(), "Expected exactly one H200")
+    full.verify_training_gpu(torch.cuda)
     runtime = {"dtype": torch.bfloat16, "use_grouped_gemm": True}
     with full.offline_base(snapshot.parents[2]):
         base, tokenizer = load_pristine_base(
@@ -67,8 +71,10 @@ def train_worker(parent, arm, snapshot, pairs, rehearsal, rows, plan, scratch, a
     model = full.resume_adapter_view(base, arm, parent, **runtime)
     torch.manual_seed(full.TRAIN_SEED)
     torch.cuda.reset_peak_memory_stats()
+    started = monotonic()
     dpo.train(model, tokenizer, pairs, rehearsal, rows, plan, scratch, artifacts, deadline)
     return {
+        "training_seconds": monotonic() - started,
         "peak_allocated_bytes": torch.cuda.max_memory_allocated(),
         "peak_reserved_bytes": torch.cuda.max_memory_reserved(),
     }
@@ -84,8 +90,8 @@ def main(argv=None):
     parser.add_argument("--sft-stage-dir", type=Path, required=True, help="Frozen 538-row SFT stage")
     parser.add_argument("--pairs-jsonl", type=Path, required=True)
     parser.add_argument("--rehearsal-jsonl", type=Path, required=True)
-    parser.add_argument("--tersheet-eval", type=Path, required=True)
-    parser.add_argument("--retention", type=Path, required=True)
+    parser.add_argument("--tersheet-eval", type=Path)
+    parser.add_argument("--retention", type=Path)
     parser.add_argument(
         "--snapshot", type=Path, required=True, help="Pinned Mini snapshot; training uses the HF layout"
     )
@@ -93,10 +99,10 @@ def main(argv=None):
     parser.add_argument(
         "--scratch-dir", type=Path, required=True, help="Existing scratch directory outside the checkout"
     )
-    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--epochs", type=int, default=EPOCHS)
     parser.add_argument("--beta", type=float, default=dpo.BETA)
-    parser.add_argument("--rehearsal-weight", type=float, default=0.25)
-    parser.add_argument("--lr", type=float, default=5e-6)
+    parser.add_argument("--rehearsal-weight", type=float, default=REHEARSAL_WEIGHT)
+    parser.add_argument("--lr", type=float, default=LEARNING_RATE)
     parser.add_argument("--gate-lr-mult", type=float, default=1)
     parser.add_argument("--alpha-lr-mult", type=float, default=1)
     parser.add_argument("--ttl-seconds", type=int, default=STAGE2_TTL)
@@ -143,12 +149,9 @@ def main(argv=None):
     design = verify_parent(parent, arm, args.parent_sha256)
     pairs = full.rows_from(stage2.pinned_payload(args.pairs_jsonl, stage2.PAIRS_SHA, stage2.PAIR_COUNT))
     replay = full.rows_from(stage2.pinned_payload(args.rehearsal_jsonl, stage2.REHEARSAL_SHA, stage2.REHEARSAL_COUNT))
-    sheets_payload = stage2.pinned_payload(args.tersheet_eval, SHEETS_SHA, 48)
-    retention_payload = stage2.pinned_payload(args.retention, cohort.RETENTION_SHA, 200)
-    stage2.verify_disjoint(pairs, replay, full.rows_from(sheets_payload), full.rows_from(retention_payload))
-    prompt = PROMPT.read_bytes()
-    require(full.sha256(prompt) == PROMPT_SHA, "Frozen system prompt differs")
-    sheets, retention = cohort.read_eval(args.tersheet_eval, args.retention, prompt.decode())
+    sheets, retention = cohort.training_holdouts(args.tersheet_eval, args.retention, cohort.STAGE_SHA)
+    if sheets:
+        stage2.verify_disjoint(pairs, replay, sheets.values(), retention.values())
     stage = {name: (args.sft_stage_dir / name).read_bytes() for name in ("stage_report.json", *full.TRAIN_FILES)}
     _, packing = cohort.validate_stage(stage, cohort.STAGE_SHA, sheets, retention)
     config = full.verify_snapshot(snapshot)
@@ -188,6 +191,7 @@ def main(argv=None):
         "rehearsal_target_tokens": sum(len(side.targets) for side in rehearsal),
         "max_seq_length": dpo.CAP,
         "sft_stage_documents": packing["documents"],
+        "holdout_check": "live" if sheets else cohort.AUDITED_RELEASE_SHA,
         "ttl_seconds": args.ttl_seconds,
         "input_sha256": {
             "pairs": stage2.PAIRS_SHA,

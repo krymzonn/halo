@@ -21,11 +21,11 @@ MONO_SHA256 = "b5babc084554ebdd142fe099d8b7c573ff161738bca913723d3e84f5c3df1c78"
 
 
 @contextmanager
-def pinned_renderer(font_dir, mono_font=None):
+def pinned_renderer(font_dir, mono_font=None, *, allow_root=False):
     if file_sha256(TEMPLATE) != TEMPLATE_SHA256:
         raise InfraError("Cohort-3 template checksum mismatch")
-    with TemporaryDirectory(prefix="cohort3-") as stage:
-        worker = assess_tersheet.TersheetWorker(Path(stage))
+    with TemporaryDirectory(prefix="cohort3-", dir="/tmp" if allow_root else None) as stage:
+        worker = assess_tersheet.TersheetWorker(Path(stage), allow_root=allow_root)
         if file_sha256(worker.bins["typst"]) != TYPST_SHA256:
             raise InfraError("Expected the pinned Typst 0.15.1 binary (9dfd3a08)")
         toolchain = worker.preflight([font_dir])
@@ -38,6 +38,19 @@ def pinned_renderer(font_dir, mono_font=None):
             raise InfraError("Cannot load pinned DejaVuSansMono.ttf; check --figure-mono-font") from exc
         if file_sha256(Path(mono.path)) != MONO_SHA256:
             raise InfraError("DejaVuSansMono.ttf checksum mismatch; check --figure-mono-font")
+        toolchain["landlock_abi"] = worker.abi
+        probe = assess_tersheet.assess(
+            worker,
+            worker.stage / "probe",
+            '#import "tersheet.typ": *\n#show: sheet.with(title: [Probe], subtitle: [Test], right: [Sample])\n'
+            "#sec[Evidence]\nSample text.\n#note[Source: Local fixture]",
+            kos="",
+            strict_check=True,
+            template=TEMPLATE,
+            figure_fonts=(plex, mono),
+        )
+        if not grade_one(probe, worker.stage / "probe", "stop")["clean_one_page"] or "layout" not in probe:
+            raise InfraError("Cohort-3 compile or Poppler preflight failed")
         yield worker, (plex, mono), toolchain
 
 

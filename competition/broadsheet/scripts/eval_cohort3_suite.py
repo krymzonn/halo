@@ -31,25 +31,41 @@ PROMPT = Path(__file__).resolve().parents[1] / "prompts/tersheet/v0.3.5.kos"
 END_TURN = "<|content_model_end_sampling|>"
 RETENTION = "std_retention_200"
 BATCH_SIZES = {"tersheet": 16, RETENTION: 32}
+SHEET_BATCH = 8
+SEEDS = (17, 42, 73)
+TEMPERATURE = 0.7
+SHEET_LIMIT, RETENTION_LIMIT = 3072, 1024
+SHEETS_FILE, RETENTION_FILE = "eval_48.jsonl", f"{RETENTION}.jsonl"
 SEED_SECONDS = 2 * 60 * 60
 SHEETS_SHA = "8214db741a7b42cb8e0de1841c9572594ffb5de7370971917ae4a4cc3f717491"
 RETENTION_SHA = "ed1366631bb43a3ca3a2a28966aa61c84248b511aa7e8ba0cf7ac642efc12b43"
 PROMPT_SHA = "ee956ea5acaac847b0ba47990a3b2673c93134be92e6bd290ff7211ca523ad4c"
 
 
-def verify_eval_inputs(sheets, retention, prompt):
-    for path, digest in ((sheets, SHEETS_SHA), (retention, RETENTION_SHA), (prompt, PROMPT_SHA)):
+def verify_eval_inputs(sheets, retention, prompt, *, fresh=False):
+    for path, digest in ((retention, RETENTION_SHA), (prompt, PROMPT_SHA)):
         if file_sha256(path) != digest:
             raise ValueError(f"Frozen evaluation input differs: {path.name}")
+    digest = file_sha256(sheets)
+    if fresh:
+        print(f"[eval] fresh tersheet sha256={digest}", file=sys.stderr, flush=True)
+    elif digest != SHEETS_SHA:
+        raise ValueError(f"Frozen evaluation input differs: {sheets.name}; use --fresh-tersheet for new sources")
+    return digest
 
 
-def load_sheets(path, system):
+def load_sheets(path, system, *, fresh=False):
     rows = {}
-    for _, row in general.read_jsonl(path):
+    for line, row in general.read_jsonl(path):
         key = row["id"]
         if key in rows:
             raise ValueError(f"Duplicate sheet id: {key}")
+        if fresh:
+            # Extra metadata must not replace the pinned prompt or enable tool decoding.
+            row = {k: row[k] for k in ("id", "title", "source", "band") if k in row}
         if "messages" not in row:
+            if not all(isinstance(row.get(k), str) and row[k].strip() for k in ("title", "source")):
+                raise ValueError(f"{path}:{line}: expected nonempty title and source strings")
             row["messages"] = [
                 {"role": "system", "content": system},
                 {"role": "user", "content": f"Source: Wikipedia, {row['title']}\n\n{row['source']}"},
@@ -339,7 +355,7 @@ def across_seeds(reports):
 
 
 def add_batch_arguments(parser, *, single=False):
-    parser.add_argument("--tersheet-batch-size", type=int, default=8 if single else BATCH_SIZES["tersheet"])
+    parser.add_argument("--tersheet-batch-size", type=int, default=SHEET_BATCH if single else BATCH_SIZES["tersheet"])
     parser.add_argument("--retention-batch-size", type=int, default=BATCH_SIZES[RETENTION])
 
 
@@ -350,13 +366,18 @@ def batch_sizes_from(args, parser):
 
 
 def main(argv=None, *, single=False):
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    single = single or "--eval-only" in argv
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--eval-only", action="store_true", help="run one model and seed with judge defaults")
     parser.add_argument("--score-dir", type=Path, help="regrade a directory containing both saved prediction JSONLs")
-    parser.add_argument(
-        "--tersheet", "--tersheet-eval", type=Path, required=True, help="source or rendered chat JSONL"
-    )
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--tersheet", "--tersheet-eval", type=Path, help="frozen eval_48.jsonl")
+    sources.add_argument("--fresh-tersheet", type=Path, help="new JSONL rows with id, title and source")
     parser.add_argument("--system-prompt", type=Path, default=PROMPT, help="contract for raw Wikipedia source rows")
-    parser.add_argument("--retention", type=Path, required=True, help="standard retention input JSONL")
+    parser.add_argument("--retention", type=Path, help="frozen std_retention_200.jsonl")
+    parser.add_argument("--data-repo", help="public Hub dataset for frozen evaluation files")
+    parser.add_argument("--data-revision", help="full dataset commit SHA")
     adapter = parser.add_mutually_exclusive_group()
     adapter.add_argument("--adapter", type=Path, help="local Halo checkpoint")
     adapter.add_argument("--adapter-repo", help="public Hub repository containing an unmerged Halo checkpoint")
@@ -367,13 +388,17 @@ def main(argv=None, *, single=False):
     seeds.add_argument("--seeds", nargs="+", type=int)
     parser.add_argument("--cache-dir", type=Path, help="external Hugging Face Hub cache")
     parser.add_argument(
-        "--fetch", action="store_true", help="fetch the pinned public base anonymously before inference"
+        "--fetch",
+        action=argparse.BooleanOptionalAction,
+        default=single,
+        help="fetch the pinned public base anonymously",
     )
     parser.add_argument("--out-dir", type=Path, required=True, help="new output directory")
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda" if single else "cpu")
-    parser.add_argument("--temperature", type=float, default=0.7, help="0 selects greedy decoding")
-    parser.add_argument("--tersheet-limit", type=int, default=3072)
-    parser.add_argument("--retention-limit", type=int, default=1024)
+    parser.add_argument("--temperature", type=float, default=TEMPERATURE, help="0 selects greedy decoding")
+    parser.add_argument("--tersheet-limit", type=int, default=SHEET_LIMIT)
+    parser.add_argument("--retention-limit", type=int, default=RETENTION_LIMIT)
+    parser.add_argument("--allow-root", action="store_true", help="permit container grading on restricted kernels")
     parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, default=not single)
     parser.add_argument(
         "--font-dir", type=Path, required=True, help="directory containing the pinned Cohort-3 font pack"
@@ -381,7 +406,7 @@ def main(argv=None, *, single=False):
     parser.add_argument("--figure-mono-font", type=Path, help="pinned DejaVuSansMono.ttf if absent from system fonts")
     add_batch_arguments(parser, single=single)
     args = parser.parse_args(argv)
-    args.seeds = [args.seed] if args.seed is not None else (args.seeds or ([42] if single else [17, 42, 73]))
+    args.seeds = [args.seed] if args.seed is not None else (args.seeds or ([42] if single else list(SEEDS)))
     batch_sizes = batch_sizes_from(args, parser)
     if (
         len(set(args.seeds)) != len(args.seeds)
@@ -408,15 +433,28 @@ def main(argv=None, *, single=False):
     args.skip_stock = args.skip_stock or (single and has_adapter)
     if args.score_dir and args.out_dir.resolve().is_relative_to(args.score_dir.resolve()):
         parser.error("--out-dir must be outside --score-dir")
+    if args.data_repo:
+        if args.tersheet or args.retention:
+            parser.error("--data-repo supplies the frozen files; use --fresh-tersheet to replace the sheets")
+    elif args.data_revision or not args.retention or not (args.tersheet or args.fresh_tersheet):
+        parser.error("provide --data-repo and --data-revision or local sheet and retention paths")
     try:
-        if single:
-            verify_eval_inputs(args.tersheet, args.retention, args.system_prompt)
+        fresh = args.fresh_tersheet is not None
+        if args.data_repo:
+            files = [RETENTION_FILE] if fresh else [SHEETS_FILE, RETENTION_FILE]
+            data = fetch_public_files(args.data_repo, args.data_revision, args.cache_dir, files, repo_type="dataset")
+            args.retention = data / RETENTION_FILE
+            args.tersheet = data / SHEETS_FILE
+        if fresh:
+            args.tersheet = args.fresh_tersheet
+        args.sheet_sha256 = verify_eval_inputs(args.tersheet, args.retention, args.system_prompt, fresh=fresh)
         items = general.load_dataset(args.retention)
-        sheets = load_sheets(args.tersheet, args.system_prompt.read_text(encoding="utf-8"))
-        with pinned_renderer(args.font_dir, args.figure_mono_font) as renderer:
+        sheets = load_sheets(args.tersheet, args.system_prompt.read_text(encoding="utf-8"), fresh=fresh)
+        with pinned_renderer(args.font_dir, args.figure_mono_font, allow_root=args.allow_root) as renderer:
             if args.score_dir:
                 results = score_retention(args.score_dir / f"{RETENTION}.jsonl", items)
                 report = {
+                    "sha256": {"tersheet": args.sheet_sha256, RETENTION: RETENTION_SHA, "system_prompt": PROMPT_SHA},
                     "tersheet": score_sheets(
                         args.score_dir / "tersheet.jsonl",
                         sheets,
@@ -433,24 +471,27 @@ def main(argv=None, *, single=False):
         parser.exit(2, f"{parser.prog}: {exc}\n")
 
 
-def fetch_public_adapter(repo_id, revision, cache_dir):
-    from huggingface_hub import constants, snapshot_download  # noqa: PLC0415 -- optional public adapter fetch
+def fetch_public_files(repo_id, revision, cache_dir, files, *, repo_type):
+    if not revision or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError(f"Expected a full {repo_type} commit SHA")
+    from huggingface_hub import constants, snapshot_download  # noqa: PLC0415 -- optional Hub fetch
 
     cache = Path(cache_dir or constants.HF_HUB_CACHE).expanduser().resolve()
     if cache.is_relative_to(full.HALO):
-        raise ValueError("Use an adapter cache outside the submitted checkout")
+        raise ValueError("Use a Hub cache outside the submitted checkout")
     snapshot = Path(
         snapshot_download(
             repo_id,
+            repo_type=repo_type,
             revision=revision,
             token=False,
             endpoint="https://huggingface.co",
             cache_dir=cache,
-            allow_patterns=["adapter_config.json", "adapter_model.safetensors", "router_design.json"],
+            allow_patterns=files,
         )
     )
     if snapshot.name != revision:
-        raise ValueError("Hub returned an unexpected adapter revision")
+        raise ValueError(f"Hub returned an unexpected {repo_type} revision")
     return snapshot
 
 
@@ -465,7 +506,13 @@ def run_generation(args, batch_sizes, sheets, items, renderer):
 
     adapter_path = args.adapter
     if args.adapter_repo:
-        adapter_path = fetch_public_adapter(args.adapter_repo, args.adapter_revision, args.cache_dir)
+        adapter_path = fetch_public_files(
+            args.adapter_repo,
+            args.adapter_revision,
+            args.cache_dir,
+            ["adapter_config.json", "adapter_model.safetensors", "router_design.json"],
+            repo_type="model",
+        )
     spec = read_loop_adapter(adapter_path) if adapter_path else None
     if spec and (spec.base_name, spec.revision) != (MODEL, REVISION):
         raise ValueError("Checkpoint must be pinned to the same stock Mini revision")
@@ -502,11 +549,8 @@ def run_generation(args, batch_sizes, sheets, items, renderer):
         "device": args.device,
         "reasoning_effort": "none",
         "batch_sizes": batch_sizes,
-        "sha256": {
-            "tersheet": file_sha256(args.tersheet),
-            RETENTION: file_sha256(args.retention),
-            "system_prompt": file_sha256(args.system_prompt),
-        },
+        "fresh_tersheet": args.fresh_tersheet is not None,
+        "sha256": {"tersheet": args.sheet_sha256, RETENTION: RETENTION_SHA, "system_prompt": PROMPT_SHA},
         "across_seeds": {},
         "runs": {},
     }

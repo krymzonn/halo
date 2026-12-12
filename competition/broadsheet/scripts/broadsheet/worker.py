@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ctypes as ct
+import errno
 import json
+import logging
 import os
 import platform
 import re
@@ -119,8 +121,7 @@ def _network_filter():
     return _Program(len(array), array)
 
 
-def _restrict(abi, paths, network):
-    _prctl(38, 1)  # PR_SET_NO_NEW_PRIVS
+def _landlock(abi, paths):
     handled = (1 << (15 if abi >= 3 else 14 if abi >= 2 else 13)) - 1
     attrs = ct.c_uint64(handled)
     ruleset = _syscall(_LL_CREATE, ct.byref(attrs), ct.sizeof(attrs), 0)
@@ -136,6 +137,12 @@ def _restrict(abi, paths, network):
         _syscall(_LL_RESTRICT, ruleset, 0)
     finally:
         os.close(ruleset)
+
+
+def _restrict(abi, paths, network):
+    _prctl(38, 1)  # PR_SET_NO_NEW_PRIVS
+    if abi:
+        _landlock(abi, paths)
     if _LIBC.prctl(22, 2, ct.byref(network), 0, 0) != 0:  # PR_SET_SECCOMP
         code = ct.get_errno()
         raise OSError(code, os.strerror(code))
@@ -146,6 +153,9 @@ def _restrict(abi, paths, network):
         (resource.RLIMIT_AS, 2 << 30, 2 << 30),
         (resource.RLIMIT_NOFILE, 80, 80),
     ):
+        ceiling = resource.getrlimit(limit)[1]
+        if ceiling != resource.RLIM_INFINITY:
+            soft, hard = min(soft, ceiling), min(hard, ceiling)
         resource.setrlimit(limit, (soft, hard))
 
 
@@ -269,15 +279,12 @@ class Worker:
 
     tool_names = ("typst", "pdfinfo", "pdftotext", "pdftohtml")
 
-    def __init__(self, stage: Path):
+    def __init__(self, stage: Path, *, allow_root=False):
         if platform.system() != "Linux":
             raise InfraError("grading requires Linux Landlock and seccomp")
-        if (
-            os.geteuid() == 0
-            and not _is_rootless_userns()
-            and os.environ.get("BROADSHEET_ALLOW_CONTAINER_ROOT") != "1"
-        ):
-            raise InfraError("run the grader as a non-root user")
+        root = os.geteuid() == 0 and not _is_rootless_userns()
+        if root and not allow_root and os.environ.get("BROADSHEET_ALLOW_CONTAINER_ROOT") != "1":
+            raise InfraError("run as a non-root user or pass --allow-root inside an isolated container")
         self.stage = stage
         self.fonts = stage / "fonts"
         self.fonts.mkdir()
@@ -285,9 +292,21 @@ class Worker:
         try:
             self.abi = _syscall(_LL_CREATE, 0, 0, 1)
         except OSError as exc:
-            raise InfraError("Landlock unavailable; not rendering without isolation") from exc
+            if not allow_root or exc.errno not in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM, errno.EACCES):
+                raise InfraError("Landlock unavailable; not rendering without isolation") from exc
+            self.abi = 0
+        self.credentials = {}
         if self.abi < 3:
-            raise InfraError("Landlock ABI >=3 required")
+            if not allow_root:
+                raise InfraError("Landlock ABI >=3 required")
+            logging.getLogger(__name__).warning(
+                "Landlock ABI %d: relying on container filesystem isolation, private workdirs and seccomp", self.abi
+            )
+            if root:
+                # Only the renderer children run as nobody; never expose the controller's home/cache.
+                self.credentials = {"user": 65534, "group": 65534, "extra_groups": []}
+                stage.chmod(0o711)
+                self.fonts.chmod(0o755)
         self.bins = {}
         for name in self.tool_names:
             path = shutil.which(name)
@@ -313,6 +332,13 @@ class Worker:
         ]
 
     def run(self, name: str, args: list[str], cwd: Path, *, candidate=False) -> subprocess.CompletedProcess:
+        if self.credentials:
+            if cwd.parent != self.stage or cwd.is_symlink():
+                raise InfraError("expected a private renderer work directory")
+            for path in cwd.iterdir():
+                if path.is_file() and not path.is_symlink() and path.stat().st_uid == 0:
+                    path.chmod(0o644)
+            os.chown(cwd, self.credentials["user"], self.credentials["group"])
         paths = [*self.read_paths, (cwd, _SCRATCH)]
         env = {
             "LC_ALL": "C.UTF-8",
@@ -338,6 +364,7 @@ class Worker:
                     stderr=stderr,
                     start_new_session=True,
                     preexec_fn=lambda: _restrict(self.abi, paths, self.network),
+                    **self.credentials,
                 ) as process,
             ):
                 try:
@@ -390,6 +417,8 @@ class Worker:
                 raise InfraError(f"font file too large: {filename}")
             data = source.read_bytes()
             (self.fonts / filename).write_bytes(data)
+            if self.credentials:
+                (self.fonts / filename).chmod(0o644)
             font_hash.update(filename.encode() + b"\0" + sha256(data).digest())
         return font_hash.hexdigest()
 

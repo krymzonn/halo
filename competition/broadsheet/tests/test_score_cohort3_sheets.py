@@ -1,11 +1,14 @@
 import json
 import shutil
 from contextlib import nullcontext
+from unittest.mock import Mock
 
+import huggingface_hub
 import pytest
 
 from competition.broadsheet import loop_adapter
 from competition.broadsheet.scripts import eval_cohort3_suite as suite
+from competition.broadsheet.scripts import eval_prompts, run_cohort3_train
 from competition.broadsheet.scripts.assess_tersheet import TersheetWorker
 from competition.broadsheet.scripts.score_cohort3_sheets import TEMPLATE_SHA256, grade_one
 
@@ -22,7 +25,8 @@ An observation and its explanation.
 """
 
 
-def test_saved_driver_uses_frozen_template_and_normalizes_eos(tmp_path, monkeypatch):
+@pytest.fixture
+def renderer(tmp_path, monkeypatch):
     if any(not shutil.which(name) for name in TersheetWorker.tool_names):
         pytest.skip("requires Typst and Poppler")
     stage = tmp_path / "worker"
@@ -32,7 +36,11 @@ def test_saved_driver_uses_frozen_template_and_normalizes_eos(tmp_path, monkeypa
     fonts = worker.run("typst", ["fonts", *worker.font_args], stage / "probe")
     if b"Iosevka Slab" not in fonts.stdout.splitlines():
         pytest.skip("requires Iosevka Slab from the Cohort-3 font pack")
-    monkeypatch.setattr(suite, "pinned_renderer", lambda *args: nullcontext((worker, None, toolchain)))
+    monkeypatch.setattr(suite, "pinned_renderer", Mock(return_value=nullcontext((worker, None, toolchain))))
+
+
+@pytest.mark.usefixtures("renderer")
+def test_saved_driver_uses_frozen_template_and_normalizes_eos(tmp_path, monkeypatch):
     monkeypatch.setattr(loop_adapter, "load_pristine_base", pytest.fail)
     saved = tmp_path / "saved"
     saved.mkdir()
@@ -63,6 +71,8 @@ def test_saved_driver_uses_frozen_template_and_normalizes_eos(tmp_path, monkeypa
     (saved / "std_retention_200.jsonl").write_bytes(
         suite.jsonl_bytes([{"id": skill, "response": response} for skill, _, response in items])
     )
+    monkeypatch.setattr(suite, "SHEETS_SHA", suite.file_sha256(sheet_path))
+    monkeypatch.setattr(suite, "RETENTION_SHA", suite.file_sha256(retention))
     before = {p.name: p.read_bytes() for p in saved.iterdir()}
     suite.main(
         [
@@ -92,6 +102,87 @@ def test_saved_driver_uses_frozen_template_and_normalizes_eos(tmp_path, monkeypa
     assert clean["finish_reason"] == "eos" and clean["metrics"]["finish_reason"] == "stop"
     assert clean["metrics"]["policy_findings"] == []
     assert truncated["metrics"]["policy_findings"] == ["finish_length"]
+
+
+@pytest.mark.usefixtures("renderer")
+@pytest.mark.parametrize("arm", ["stock", "adapter"])
+def test_fresh_eval_only_grades_generated_sheet(arm, tmp_path, monkeypatch, capsys):
+    sheet = tmp_path / "judge.jsonl"
+    sheet.write_text('{"id":"new","title":"Fresh","source":"New excerpt."}\n')
+    revision = "a" * 40
+    data = tmp_path / revision
+    data.mkdir()
+    retention = data / suite.RETENTION_FILE
+    graders = {
+        "gk": {"answer": "B"},
+        "math": {"answer": "8"},
+        "tool": {"answer": "UNAVAILABLE"},
+        "if": {"instruction_id_list": ["punctuation:no_comma"], "kwargs": [{}]},
+    }
+    retention.write_bytes(
+        suite.jsonl_bytes(
+            {"id": k, "messages": [{"role": "user", "content": k}], "skill": k, "grader": v}
+            for k, v in graders.items()
+        )
+    )
+    monkeypatch.setattr(suite, "RETENTION_SHA", suite.file_sha256(retention))
+    download = Mock(return_value=str(data))
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    monkeypatch.setattr(suite.full, "offline_base", Mock(return_value=nullcontext()))
+    tokenizer = Mock(unk_token_id=0)
+    tokenizer.convert_tokens_to_ids.return_value = 99
+    tokenizer.apply_chat_template.return_value = "prompt"
+    tokenizer.encode.return_value = [1]
+    base, view = Mock(), Mock()
+    monkeypatch.setattr(loop_adapter, "load_pristine_base", Mock(return_value=(base, tokenizer)))
+    spec = loop_adapter.LoopAdapterSpec(tmp_path, suite.MODEL, suite.REVISION, False, None)
+    monkeypatch.setattr(loop_adapter, "read_loop_adapter", Mock(return_value=spec))
+    monkeypatch.setattr(loop_adapter, "load_adapter_view", Mock(return_value=view))
+    monkeypatch.setattr(eval_prompts, "decoding_options", lambda *a, **kw: {})
+
+    def decode(model, tokenizer, batch, **kwargs):
+        assert model is (base if arm == "stock" else view).eval.return_value
+        return 0, [(SHEET if item.item_id == "new" else "B", [1], 99) for item in batch]
+
+    monkeypatch.setattr(eval_prompts, "generate_batch", decode)
+    out = tmp_path / "out"
+    args = [
+        "--eval-only",
+        "--seed",
+        "73",
+        "--device",
+        "cuda",
+        "--tersheet-batch-size",
+        "8",
+        "--retention-batch-size",
+        "32",
+        "--no-telemetry",
+        "--fresh-tersheet",
+        str(sheet),
+        "--data-repo",
+        "org/data",
+        "--data-revision",
+        revision,
+        "--font-dir",
+        str(tmp_path),
+        "--out-dir",
+        str(out),
+        "--allow-root",
+    ]
+    if arm == "adapter":
+        args.extend(["--skip-stock", "--adapter", str(tmp_path)])
+    run_cohort3_train.main(args)
+    suite.pinned_renderer.assert_called_once_with(tmp_path, None, allow_root=True)
+    assert download.call_args.kwargs["token"] is False
+    assert download.call_args.kwargs["allow_patterns"] == [suite.RETENTION_FILE]
+    digest = suite.file_sha256(sheet)
+    assert digest in capsys.readouterr().err
+    report = json.loads((out / "summary.json").read_bytes())
+    assert report["fresh_tersheet"] and report["sha256"]["tersheet"] == digest
+    assert list(report["runs"]) == [f"{arm}/seed-73"]
+    grade = report["runs"][f"{arm}/seed-73"]["tersheet"]["grade"]
+    assert grade["strict"] == grade["clean"] == grade["total"] == 1
+    assert grade["template_sha256"] == TEMPLATE_SHA256
 
 
 @pytest.mark.parametrize(

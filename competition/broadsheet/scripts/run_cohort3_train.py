@@ -7,10 +7,12 @@ import sys
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from competition.broadsheet.scripts import build_cohort3_stage2 as stage2  # noqa: E402
 from competition.broadsheet.scripts import eval_cohort3_suite as suite  # noqa: E402
 from competition.broadsheet.scripts import run_tersheet_v3_full as full  # noqa: E402
 from competition.broadsheet.scripts.run_tersheet_dpo import subpass_diagnostics  # noqa: E402
@@ -21,6 +23,8 @@ SOURCE_SHA = full.SOURCE_SHA
 SHEETS_SHA = suite.SHEETS_SHA
 RETENTION_SHA = suite.RETENTION_SHA
 STAGE_SHA = "d48fdd9cfeb836270184220d38d82c9a05b9db1ac1b7bb60ba41136417128b03"
+# SHA-256 over the five binary digests below, audited together against both suites.
+AUDITED_RELEASE_SHA = "7a10a53dc80960ab69ef80aa7a5aab40212409bfbd2509af62f7c323cccbf823"
 ARMS = {arm.name: arm for arm in (full.CONTROL, full.G64_SUBPASS_L11)}
 TOTALS = {full.CONTROL.name: 22_855_680, full.G64_SUBPASS_L11.name: 30_712_980}
 
@@ -35,6 +39,20 @@ def read_eval(sheets_path, retention_path, prompt):
     return sheets, retention
 
 
+def training_holdouts(sheets_path, retention_path, stage_sha):
+    """Recheck supplied holdouts, or require the exact already-audited training-only release."""
+    if sheets_path is None and retention_path is None:
+        require(full.file_sha(suite.PROMPT) == suite.PROMPT_SHA, "Frozen system prompt differs")
+        pins = (stage_sha, stage2.PAIRS_SHA, stage2.REHEARSAL_SHA, SHEETS_SHA, RETENTION_SHA)
+        require(
+            full.sha256(bytes.fromhex("".join(pins))) == AUDITED_RELEASE_SHA, "Unaudited release; supply both holdouts"
+        )
+        return {}, {}
+    require(sheets_path and retention_path, "Supply both frozen evaluation files together")
+    suite.verify_eval_inputs(sheets_path, retention_path, suite.PROMPT)
+    return read_eval(sheets_path, retention_path, suite.PROMPT.read_text(encoding="utf8"))
+
+
 def validate_stage(inputs, stage_sha, sheets, retention):
     require(full.sha256(inputs["stage_report.json"]) == stage_sha, "Training stage report digest differs")
     stage = json.loads(inputs["stage_report.json"])
@@ -43,6 +61,10 @@ def validate_stage(inputs, stage_sha, sheets, retention):
         "Stage is not ready or training file digest differs",
     )
     pins, pack = stage["pins"], stage["halo"]
+    if not sheets and not retention:
+        for name, digest in ((suite.SHEETS_FILE, SHEETS_SHA), (suite.RETENTION_FILE, RETENTION_SHA)):
+            audit = stage["holdouts"][name]
+            require(audit["sha256"] == digest and audit["overlap"] == 0, f"Holdout receipt differs: {name}")
     require(
         (pins["model"], pins["model_revision"], pins["snapshot_sha256"], pins["halo_commit"], pins["prompt_sha256"])
         == (full.MODEL, full.REVISION, full.SNAPSHOT_SHA, full.STAGE_HALO_COMMIT, suite.PROMPT_SHA),
@@ -174,7 +196,7 @@ def run_training(args, arm, rows, packed, pack, plan):
     )
     from halo.models.introspection.context_window import resolve_model_context_window  # noqa: PLC0415 -- training only
 
-    require(torch.cuda.device_count() == 1, "Select exactly one training GPU with CUDA_VISIBLE_DEVICES")
+    full.verify_training_gpu(torch.cuda)
     runtime = {"dtype": torch.bfloat16, "use_grouped_gemm": True}
     deadline, _ = full.relative_deadlines(args.ttl_seconds)
     with full.offline_base(args.cache_dir, fetch=args.fetch) as snapshot:
@@ -197,15 +219,16 @@ def run_training(args, arm, rows, packed, pack, plan):
     artifacts = full.Artifacts(args.out_dir)
     artifacts.write("run.json", full.json_bytes(plan))
     with TemporaryDirectory(dir=args.scratch_dir) as scratch:
+        started = monotonic()
         train_adapter(base, tokenizer, arm, batches, plan, runtime, deadline, Path(scratch), artifacts)
-    artifacts.write("COMPLETE.json", full.json_bytes({"sha256": artifacts.hashes}))
+        elapsed = monotonic() - started
+    artifacts.write("COMPLETE.json", full.json_bytes({"sha256": artifacts.hashes, "training_seconds": elapsed}))
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--eval-only" in argv:
-        argv.remove("--eval-only")
-        return suite.main(argv, single=True)
+        return suite.main(argv)
 
     parser = argparse.ArgumentParser(
         epilog="Use --eval-only --help for single-model evaluation options.", description=__doc__
@@ -218,8 +241,8 @@ def main(argv=None):
     parser.add_argument("--arm", choices=ARMS, default=full.G64_SUBPASS_L11.name)
     parser.add_argument("--data-dir", type=Path, required=True, help="directory with the reviewed training stage")
     parser.add_argument("--stage-sha256", default=STAGE_SHA, help="approved stage report digest")
-    parser.add_argument("--tersheet", "--tersheet-eval", type=Path, required=True)
-    parser.add_argument("--retention", type=Path, required=True)
+    parser.add_argument("--tersheet", "--tersheet-eval", type=Path)
+    parser.add_argument("--retention", type=Path)
     parser.add_argument("--snapshot", type=Path, help="Mini metadata snapshot for the CPU preflight")
     parser.add_argument("--cache-dir", type=Path, help="external HF Hub cache")
     parser.add_argument("--fetch", action="store_true", help="fetch pinned Mini anonymously before training")
@@ -244,8 +267,7 @@ def main(argv=None):
     try:
         full.relative_deadlines(args.ttl_seconds)
         full.verify_halo_source()
-        suite.verify_eval_inputs(args.tersheet, args.retention, suite.PROMPT)
-        sheets, retention = read_eval(args.tersheet, args.retention, suite.PROMPT.read_text(encoding="utf8"))
+        sheets, retention = training_holdouts(args.tersheet, args.retention, args.stage_sha256)
         inputs = {name: (args.data_dir / name).read_bytes() for name in (*full.TRAIN_FILES, "stage_report.json")}
         rows, pack = validate_stage(inputs, args.stage_sha256, sheets, retention)
         packed = full.rows_from(inputs["packed_train.jsonl"])
@@ -269,6 +291,7 @@ def main(argv=None):
             "model": full.MODEL,
             "model_revision": full.REVISION,
             "training_documents": len(rows),
+            "holdout_check": "live" if sheets else AUDITED_RELEASE_SHA,
             "parameter_counts": counts,
             "input_sha256": {
                 **{name: full.sha256(data) for name, data in inputs.items()},
