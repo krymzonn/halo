@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: T201 -- CLI progress and summary
 """Scrape a rights-cleared URL manifest, then extract and deduplicate source cuts."""
 
 import argparse
@@ -7,7 +8,7 @@ import json
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -25,14 +26,8 @@ from dataset_pipeline.partners import (
     _no_echo,
 )
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data/firecrawl"
-BASELINES = (
-    ROOT / "data/sol_synthetic/sol62_gold_270.jsonl",
-    ROOT / "data/sol_synthetic/grpo_sources_240.jsonl",
-    ROOT / "data/eval/general_retention_100.jsonl",
-)
 MIN_WORDS, MAX_WORDS = 500, 1300
 MIN_REQUEST_INTERVAL = 7
 MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -198,7 +193,7 @@ def clean_cut(text, row):
         while text != previous:
             previous = text
             text = GLOSSARY_BREAK.sub(
-                lambda m: f"{m[1]} {m[2]}" + (" " if text[m.end()].islower() else ""), text
+                lambda m: f"{m[1]} {m[2]}" + (" " if m.string[m.end()].islower() else ""), text
             )
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
@@ -256,7 +251,7 @@ def source_item(row, cached):
         **row["provenance"],
         "partner": "firecrawl",
         "source_url": row["url"],
-        "scraped_at": datetime.fromtimestamp(cached["attempted_at"], timezone.utc).isoformat(),
+        "scraped_at": datetime.fromtimestamp(cached["attempted_at"], UTC).isoformat(),
         "firecrawl_markdown_sha256": sha256(markdown),
         "firecrawl_cut_offsets": offsets,
     }
@@ -285,12 +280,12 @@ def run(args):
     if not plan:
         raise ValueError("no URLs selected")
     index = FrozenIndex.empty()
-    for path in BASELINES:
+    for path in args.baselines:
         for row in read_jsonl(path):
             index.add(row)
     baseline_count = len(index.entries)
 
-    paths = [path.resolve() for path in (args.manifest, args.cache, args.out, *BASELINES, ROOT / ".env")]
+    paths = [path.resolve() for path in (args.manifest, args.cache, args.out, *args.baselines, ROOT / ".env")]
     if len(set(paths)) != len(paths):
         raise ValueError("manifest, cache, output, .env, and reference paths must be distinct")
     args.cache.parent.mkdir(parents=True, exist_ok=True)
@@ -364,7 +359,8 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, default=DATA / "pilot_manifest.jsonl")
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--baselines", type=Path, nargs=3, required=True, metavar=("GOLD", "GRPO", "RETENTION"))
     parser.add_argument("--cache", type=Path, default=DATA / "logs/response_cache.jsonl")
     parser.add_argument("--out", type=Path, default=DATA / "real_sources_pilot.jsonl")
     parser.add_argument("--max-credits", type=int, default=80, help="maximum new credits (default: %(default)s)")

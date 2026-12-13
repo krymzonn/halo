@@ -657,6 +657,12 @@ class Artifacts:
         target = self.reserve(name, sum(path.stat().st_size for path in files))
         staging = target.with_name(f".{target.name}.pending")
         shutil.copytree(source, staging)
+        # copytree preserves private scratch (0700) and safetensors (0600)
+        # modes. A host-side collector may run as a different user.
+        for directory, _, filenames in os.walk(staging):
+            os.chmod(directory, 0o755)
+            for filename in filenames:
+                os.chmod(Path(directory) / filename, 0o644)
         staging.rename(target)
         for path in files:
             self.hashes[f"{name}/{path.relative_to(source)}"] = file_sha(path)

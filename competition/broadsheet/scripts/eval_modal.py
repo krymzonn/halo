@@ -1,6 +1,7 @@
 """Generate Broadsheet and retention predictions on one H200 and grade them on the host.
 
 modal run -m competition.broadsheet.scripts.eval_modal --run-name smoke --arm stock=base \
+    --dev-path dev.jsonl --retention-path retention_eval.jsonl --out-dir results/evals \
     --arm B=checkpoints/inkling2-B/checkpoint-20 --limit-dev 2 --limit-ret 4 --max-new-tokens-dev 2 --max-new-tokens-ret 2
 """
 
@@ -265,9 +266,9 @@ def main(*argv: str):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--adapter")
     selection.add_argument("--arm", metavar="NAME=ADAPTER_REL", action="append")
-    parser.add_argument("--dev-path", default="/srv/gward/work/halo-compete/data/sealed_v1/dev.jsonl")
-    parser.add_argument("--retention-path", default="/srv/gward/work/halo-compete/data/sealed_v1/retention_eval.jsonl")
-    parser.add_argument("--out-dir", type=Path, default=Path("/srv/gward/work/halo-compete/results/evals"))
+    parser.add_argument("--dev-path", required=True, type=Path)
+    parser.add_argument("--retention-path", type=Path)
+    parser.add_argument("--out-dir", type=Path, required=True)
     limits = parser.add_mutually_exclusive_group()
     limits.add_argument("--dev-limit", type=int, help="Legacy dev limit (0 means all)")
     limits.add_argument("--limit-dev", type=int)
@@ -279,6 +280,8 @@ def main(*argv: str):
     parser.add_argument("--skip-retention", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--seed", type=int, default=17)
     args = parser.parse_args(argv)
+    if not args.skip_retention and args.limit_ret != 0 and args.retention_path is None:
+        parser.error("Supply --retention-path or --skip-retention")
     arms = _arm_runs(args.run_name, args.adapter, args.arm)
     limit_dev = args.dev_limit or args.limit_dev
     _validate_sizes(

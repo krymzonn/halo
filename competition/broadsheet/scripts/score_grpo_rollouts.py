@@ -32,7 +32,6 @@ from competition.broadsheet.scripts.dataset_pipeline.common import (  # noqa: E4
 )
 from competition.broadsheet.scripts.hf_artifacts import file_sha256  # noqa: E402
 
-DEFAULT_DATASET = Path("/srv/gward/work/halo-compete/data/sealed_v1/grpo.jsonl")
 POLICY_CONFIG = SCRIPT_DIR.parent / "configs/whitecircle_policies.json"
 GROUP_SIZE = 6
 POLICY_COUNT = 6
@@ -405,7 +404,7 @@ def _publish(groups, jobs, records, args, manifest_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rollouts", required=True, nargs="+", type=Path)
-    parser.add_argument("--grpo-dataset", default=DEFAULT_DATASET, type=Path)
+    parser.add_argument("--grpo-dataset", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--workers", type=int, default=8)

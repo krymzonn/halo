@@ -1,12 +1,15 @@
 # Inkling-2-Mini Broadsheet experiments
 
+These development runs used external v1 inputs, including a retired retention
+proxy. See [Cohort 3](COHORT3.md) for the submitted recipe and evaluation.
+
 ## Three-epoch supervised reference (`E_blap`)
 
 On the Dec 3 development run the adapter passed the Broadsheet grader on 17 of 24 sheets; stock Mini passed on none. Mean deterministic score (rejections count as zero) was 0.4685 versus 0.0000. On the 100-item general retention check the adapter passed 62 and stock Mini passed 53. These are historical development measurements from one training seed and greedy evaluation (seed 17, 3,072-token generation cap). They have not been remeasured on the merged Halo base and are not final held-out results.
 
 The [architecture recipe](../configs/inkling2-E_blap.yaml) trains the gates and rank-16 attention LoRA, with separate attention adapters for each core visit. BLAP adds a low-rank update to router logits: the down projection is shared across visits and the up projection is pass-specific. Ranks are 8 at layers 6–13 and 16 at layers 14–17. Experts stay frozen. The checked-in YAML defaults to the 20-step pilot. For the three-epoch run the worker overrides both learning rates, the schedule and the step limit.
 
-From the checkout root inside `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, use one H200, a read-only `/sealed` mount of [the v1 dataset at the recorded revision](https://huggingface.co/datasets/krymzonn/inkling2-broadsheet-v1/tree/7b3246af0a664875d3d31f0cb4f6da5e3252d17e), writable storage at `/store`, and separate local scratch. This reconstructs the worker invocation from the recorded settings:
+The historical worker used `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, one H200, a read-only `/sealed` mount of the private v1 dataset at `7b3246af0a664875d3d31f0cb4f6da5e3252d17e`, writable storage at `/store`, and separate local scratch. This reconstructs the invocation from the recorded settings:
 
 ```sh
 PYTHONPATH="$PWD" python competition/broadsheet/scripts/run_hf_job.py sft \

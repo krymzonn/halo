@@ -1,0 +1,28 @@
+{
+  "checkout": "3366ed50439f46582cdcba95281668b667d5a327",
+  "image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+  "hardware": "1 H200",
+  "paired_evaluation": {
+    "seed": 73,
+    "summary_sha256": "b9d5c9cd6b099e7c00445de1be095acdf967749e5fd1aa73dad18ee5072b76fa",
+    "timer": "Generation and local grading after load; routing telemetry on",
+    "stock": {"clean": 0, "strict": 8, "valid": 8, "retention": 167, "elapsed_seconds": 3102.8705553500004},
+    "v5d2": {"clean": 23, "strict": 27, "valid": 32, "retention": 148, "elapsed_seconds": 6383.5215059},
+    "prediction_hashes": "Both suites match the seed 73 rows in historical_seeds.csv"
+  },
+  "retrain": {
+    "seed": 42,
+    "setup": "Staged inputs and warm base cache, --no-fetch; excludes evaluation and host transfer",
+    "complete_sha256": "a374a7e50d9cadf87b80994190fd41eee89818947f4e01dea6ea84243ed435a9",
+    "recipe_sha256": "0ba7ed6b9002dc57955d96aa627ceeed8c729ea0170b6237029522f72eab1011",
+    "holdout_check": "live",
+    "sft_updates": 123,
+    "sft_wall_seconds": 5450.7772875750015,
+    "dpo_updates": 46,
+    "dpo_wall_seconds": 2486.419906007999,
+    "total_wall_seconds": 7940.624570029,
+    "router_design_sha256": "24f66620c836f5352cd1f7a5440a13fa4f514882fb852ba7479fc63183fc61b0",
+    "adapter_model_safetensors_sha256": "4967b6d7949f18f26c236261622da7cdf871899c729d9e4c1513d18f14a71439",
+    "rescore": "Not run: host could not read the new checkpoint directories. Digests from training receipts."
+  }
+}

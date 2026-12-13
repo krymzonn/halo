@@ -161,6 +161,26 @@ generation batch timers only; they exclude startup and subsequent grading.
   command grades layout and retention; it does not apply saved WC verdicts
   to new generations or call a remote judge.
 
+The [Brev rehearsal](artifacts/brev_rehearsal.json) paired Stock with the
+existing adapter at seed 73. Its four prediction hashes match the historical
+rows. A separate retrain recorded matching final weight bytes but a different
+config and router digest. Host transfer failed before the rebuilt adapter could
+be scored. The writer now sets checkpoint directories to `0755` and files to
+`0644` before renaming the staged copy. Mount the output so the collector can
+traverse its parents.
+
+### Fresh showcase (sheets only)
+
+We curated 16 unseen titles after training from the same Wikipedia snapshot,
+blind to Mini outcomes. Another model had previewed the 20-title pool.
+This supplement is separate from the sealed benchmark. The [ordered grades](artifacts/fresh_showcase_16_summary.csv)
+follow input SHA-256 `df30857d095313bac2589a603848312bf0e3ccfc77a0dad7f901636efb6de6b9`.
+Stock seed 42 vs ters-5Pd2 (`v5d2`) seeds 42/17/73: **0 → 10.0/16 Gold**
+(10/8/12 tuned), **12.50 → 71.46/100** Sheet. Gold pass@3 is **14/16**
+distinct rows with any tuned Gold. To reproduce Sheet, sum the exclusive
+tier points (Gold 9, Silver 4, Bronze 1.5, Fail 0) plus W per column pair,
+divide by 1.6, then average the three unrounded tuned scores.
+
 ## Optional historical CPU data rebuild
 
 See [generation and review](generation/README.md) for the authoring harnesses,

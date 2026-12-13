@@ -1,0 +1,17 @@
+id,stock_s42,stock_s42_W,v5d2_s42,v5d2_s42_W,v5d2_s17,v5d2_s17_W,v5d2_s73,v5d2_s73_W
+wp-mars-pathfinder,Fail,,Bronze,0.75,Silver,1.0,Silver,1.0
+wp-espresso,Fail,,Gold,1.0,Bronze,0.75,Gold,0.25
+wp-spinning-jenny,Silver,1.0,Gold,0.75,Gold,0.75,Gold,0.0
+wp-electric-generator,Fail,,Gold,0.5,Gold,0.5,Fail,
+wp-papermaking,Fail,,Gold,0.5,Bronze,1.0,Gold,0.75
+wp-glassblowing,Fail,,Fail,,Gold,0.75,Bronze,0.75
+wp-antikythera-mechanism,Silver,1.0,Gold,1.0,Fail,,Gold,1.0
+wp-bicycle,Silver,1.0,Bronze,1.0,Gold,1.0,Gold,1.0
+wp-ligo,Fail,,Silver,1.0,Gold,1.0,Gold,1.0
+wp-intel-4004,Fail,,Bronze,1.0,Bronze,1.0,Bronze,0.75
+wp-halley-s-comet,Fail,,Gold,1.0,Silver,1.0,Gold,1.0
+wp-airbus-a380,Fail,,Fail,,Gold,1.0,Gold,0.75
+wp-machu-picchu,Fail,,Gold,1.0,Silver,1.0,Gold,0.75
+wp-emperor-penguin,Silver,1.0,Gold,0.5,Gold,1.0,Gold,1.0
+wp-camera-obscura,Fail,,Gold,1.0,Silver,0.5,Gold,1.0
+wp-refrigeration,Fail,,Gold,1.0,Gold,0.75,Gold,1.0

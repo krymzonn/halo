@@ -1,6 +1,7 @@
 """Exercise SFT parameter geometry, receipts and CPU checkpoint generation."""
 
 import json
+import stat
 from unittest.mock import Mock
 
 import pytest
@@ -36,6 +37,23 @@ RELEASE_TEXT = {
     "swa_num_key_value_heads": 8,
     "swa_head_dim": 128,
 }
+
+
+def test_checkpoint_export_readable_by_host(tmp_path):
+    source = tmp_path / "scratch"
+    source.mkdir(mode=0o700)
+    weights = source / "adapter_model.safetensors"
+    weights.write_bytes(b"weights")
+    weights.chmod(0o600)
+    artifacts = full.Artifacts(tmp_path / "run")
+    for name in ("checkpoint-epoch-1", "adapter"):
+        artifacts.checkpoint(name, source)
+        target = artifacts.dest / name
+        assert stat.S_IMODE(target.stat().st_mode) == 0o755
+        assert stat.S_IMODE((target / weights.name).stat().st_mode) == 0o644
+        assert full.file_sha(target / weights.name) == artifacts.hashes[f"{name}/{weights.name}"]
+    assert stat.S_IMODE(source.stat().st_mode) == 0o700
+    assert stat.S_IMODE(weights.stat().st_mode) == 0o600
 
 
 def test_cpu_preflight_and_tamper_detection(tmp_path, monkeypatch, capsys):

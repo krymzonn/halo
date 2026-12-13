@@ -33,6 +33,9 @@ def inputs(tmp_path):
 
 
 def test_cli_defaults_and_named_arms(inputs):
+    with pytest.raises(SystemExit, match="2"):
+        eval_submission.parse_args([*inputs, "--adapter", "base"])
+    inputs.append("--skip-retention")
     args = eval_submission.parse_args([*inputs, "--adapter", "base"])
     assert args.arms == {"base": "base"}
     assert args.seeds == [17]
@@ -58,18 +61,18 @@ def test_cli_defaults_and_named_arms(inputs):
         ["--adapter", "base", "--temperature", "nan"],
         ["--adapter", "base", "--top-p", "0"],
         ["--adapter", "base", "--dev-batch-size", "0"],
-        ["--adapter", "base", "--skip-retention", "--limit-ret", "1"],
+        ["--adapter", "base", "--limit-ret", "1"],
         ["--adapter", "base", "--dataset-split", "heldout"],
     ],
 )
 def test_cli_rejects_invalid_combinations(inputs, flags):
     with pytest.raises(SystemExit, match="2"):
-        eval_submission.parse_args([*inputs, *flags])
+        eval_submission.parse_args([*inputs, "--skip-retention", *flags])
 
 
 @pytest.mark.parametrize("concurrent_report", [False, True])
 def test_failed_publication_preserves_output(inputs, monkeypatch, concurrent_report):
-    args = eval_submission.parse_args([*inputs, "--adapter", "base"])
+    args = eval_submission.parse_args([*inputs, "--adapter", "base", "--skip-retention"])
     args.out_dir.mkdir()
 
     rng = ["caller"]
@@ -124,7 +127,7 @@ def test_public_dataset_split_resolution(tmp_path, monkeypatch):
     local = tmp_path / "heldout.jsonl"
     download = Mock(return_value=str(local))
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=download))
-    flags = ["--adapter", "base", "--out-dir", str(tmp_path / "out")]
+    flags = ["--adapter", "base", "--skip-retention", "--out-dir", str(tmp_path / "out")]
     repo = eval_submission.PUBLIC_DATASET
     args = eval_submission.parse_args([*flags, "--dataset-repo", repo, "--dataset-split", "heldout"])
     assert eval_submission.resolve_split(args) == local

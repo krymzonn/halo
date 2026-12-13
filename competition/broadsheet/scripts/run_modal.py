@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -41,23 +40,19 @@ image = (
 )
 if modal.is_local():
     REPO_ROOT = Path(__file__).resolve().parents[3]
-    image = image.add_local_dir(
-        REPO_ROOT, "/workspace", ignore=[".git", ".pytest_cache", ".ruff_cache", "**/__pycache__", "logs", "results"]
-    )
+    for folder in ("halo", "jinja-templates", "competition", "tests", "scripts"):
+        image = image.add_local_dir(
+            REPO_ROOT / folder,
+            f"/workspace/{folder}",
+            ignore=["**/.env*", "**/__pycache__", "**/.pytest_cache", "**/.ruff_cache", "**/logs", "**/results"],
+        )
+    image = image.add_local_file(REPO_ROOT / "pyproject.toml", "/workspace/pyproject.toml")
 
 
 def _hf_secret():
     hf_token = os.environ.get("HF_TOKEN")
     if not hf_token:
-        env_file = Path("/srv/gward/work/halo-compete/.env")
-        for line in env_file.read_text().splitlines():
-            key, _, value = line.strip().removeprefix("export ").partition("=")
-            if key.strip() == "HF_TOKEN":
-                fields = shlex.split(value, comments=True)
-                hf_token = fields[0] if len(fields) == 1 else None
-                break
-    if not hf_token:
-        raise ValueError("Set HF_TOKEN in the environment or halo-compete/.env")
+        raise ValueError("Set HF_TOKEN in the environment")
     return modal.Secret.from_dict({"HF_TOKEN": hf_token})
 
 

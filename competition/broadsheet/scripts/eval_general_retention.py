@@ -31,7 +31,6 @@ from fractions import Fraction
 from pathlib import Path
 
 SKILLS = ("if", "gk", "math", "tool")
-DEFAULT_DATASET = Path(__file__).resolve().parents[1] / "data/eval/general_retention_100.jsonl"
 LEAKAGE = re.compile(
     r"(?:`{3,}|~{3,})[ \t]*(?:kos(?:pec)?|typst)\b"
     r"|#\s*(?:masthead|twocol|threecol|runin|ltable|supp|tint)(?![\w-])"
@@ -386,8 +385,7 @@ def main(argv=None):
     mode.add_argument("--score-jsonl", type=Path, metavar="PREDICTIONS", help="score one JSONL run")
     mode.add_argument("--compare", nargs=2, type=Path, metavar=("BASE", "TUNED"),
                       help="compare two runs paired by item ID")
-    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET,
-                        help=f"dataset JSONL (default: {DEFAULT_DATASET.name})")
+    parser.add_argument("--dataset", type=Path, required=True, help="external legacy proxy JSONL")
     parser.add_argument("--max-drop-pp", type=percent, default="5.0",
                         help="maximum drop per skill, in percentage points (default: 5.0)")
     parser.add_argument("--max-leakage-pct", type=percent, default="0.0",
