@@ -118,7 +118,7 @@ partner:
   url: "https://tersheet-filaments.lovable.app/"
   video: ""
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "White Circle Halo — https://github.com/whitecircle/halo/tree/b33183caa566f75af85d7d9d71b53f28ac91bd47"
