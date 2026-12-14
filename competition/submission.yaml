@@ -1,166 +1,272 @@
-# Halo Competition submission: competition/submission.yaml. You fill it in your private copy and hand it in
-# with your final code in your public fork. competition/SUBMISSION.md goes with it: the compact description
-# of your submission.
-#
-# One file for every track. Fill sections 1 to 3 and section 7 for every track, section 4 (optimization) or 5
-# (post-training) for your track, and section 6 if you list partner_tracks. Leave the other sections as they
-# are. Section 7 also says which submission is judged.
-#
-# You submit by pushing your final code, with this file filled in, to your public fork before the cutoff,
-# Dec 10, 11:59 PM CET. Pull requests are not submissions, and nothing replies when you push. The judges
-# rerun and measure your submission after the cutoff.
-#
-# Nothing checks this file before then. Keep to the fields below and to the type of each value: a key this
-# file does not have (outside `extra`), a quoted number or a YAML error makes the whole file unreadable.
-
 schema: 1
-
-# ------------------------------------------------------------------------------------------------------------
-# 1. What this is                                                                               (every track)
-# ------------------------------------------------------------------------------------------------------------
-
-# Your track ID, for example opt-gemma or ft-gpt-oss. There are two kinds:
-#   optimization    opt-<model>   make Halo train that model faster or with less memory
-#   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
-# The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
 track: "ft-inkling"
-
-# Best-use tracks this project also enters, one per partner platform you used:
-#   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
-# They aren't separate projects. Each is judged on its own.
-partner_tracks: []
-
-# One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Pass-specific router adapters for printable technical summaries"
-
-# What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Train Inkling-2-Mini to turn source excerpts into structured notes and printable Typst sheets. Compare routing and attention adapters across loop visits; score the rendered sheets and check general retention."
-
-# The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
-# characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
-# and the submitted commit is your submission.
+partner_tracks: ["white-circle", "modal", "openrouter", "firecrawl", "baseten", "nebius", "lovable"]
+title: "Tersheet: A4 handouts from Wikipedia with Inkling-2-Mini"
+description: >-
+  Tersheet turns a Wikipedia article into an editable Kospec outline and a Typst
+  draft for a one-page classroom handout. The renderer draws optional charts and
+  compiles a PDF for review. We extended Mini’s core from three passes to five,
+  training routers and attention adapters in Halo with frozen experts. After 538
+  supervised examples, we used 90 preference pairs and 241 replay rows to target
+  errors such as misplaced figures and dropped qualifiers.
 base_commit: "b33183caa566f75af85d7d9d71b53f28ac91bd47"
 
-# ------------------------------------------------------------------------------------------------------------
-# 2. How we run it                                                                              (every track)
-# ------------------------------------------------------------------------------------------------------------
-# We run this from a clean checkout on the public Halo image, on a single node, and compare with what you
-# report in section 3. Apart from retraining and evaluating a model, the whole rerun has 30 minutes. In that
-# time your command runs at least twice on the base commit and twice on yours, so keep it to a few minutes.
-# The same command runs on the base commit, so use only scripts and config keys that exist there: Halo refuses
-# a config key no config declares. The rerun has no tokens and installs nothing (a change to pyproject.toml or
-# uv.lock is not installed), so download only public models and data and turn logging off (--report_to=none).
-# Files can lose their executable bit on the way: call scripts through an interpreter (bash run.sh).
-# With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
-# an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  command: >-
+    python -m competition.broadsheet.scripts.run_cohort3_reproduce
+    --recipe competition/broadsheet/configs/cohort3_recipe.toml
+    --data-dir /data --cache-dir /store/hub --out-dir /store/retrain
+  config: "competition/broadsheet/configs/cohort3_recipe.toml"
+  gpus: 1
+  hardware: "H200"
+  minutes: 132.34  # Brev, staged inputs and warm cache (--no-fetch).
 
-# ------------------------------------------------------------------------------------------------------------
-# 3. What you measured                                                                          (every track)
-# ------------------------------------------------------------------------------------------------------------
-# Your own numbers. Ours are the ones that count; if they are far from yours, we ask you to fix the
-# submission before we score it. Measure the base commit and your commit in the same job, with the same seed
-# and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
-# and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  metric: "Three-seed mean Gold sheets on eval_48"
+  unit: "Gold sheets / 48"
+  baseline: 0
+  value: 22.33
+  repeats: 3
+  seed: 42
+  conditions: >-
+    Stock Mini vs ters-5Pd2 (+DPO), epoch 2, on one H200 per job. Training seed
+    42, 12,288-token cap. Before Cohort-3 training we randomly sampled and sealed
+    Eval-48 under length and title-initial constraints: 24 short and 24 long
+    English Wikipedia articles (44 full cleaned texts, four clipped). We sampled
+    each model once per item at each seed (17, 42, 73) on the same 48 articles
+    and 200 retention items in separate Hugging Face Jobs. Seed 42 informed
+    checkpoint selection. Temperature 0.7, top-p 0.95, top-k 0, reasoning effort
+    none; sheet/retention batches 8/32 and output caps 3,072/1,024 tokens.
+    Pinned Typst 0.15.1 and fonts. Cumulative grades: Bronze+ = portrait A4
+    assessment PDF (spills allowed); Silver+ requires a warning-free single
+    portrait A4 page in strict mode; Gold also requires a one-page assessment
+    with zero layout findings. Failures count. Average unrounded runs equally,
+    then round half up to two decimals.
+  points:
+    - {label: "Gold /48, seed 17", baseline: 0, value: 21}
+    - {label: "Gold /48, seed 42", baseline: 0, value: 23}
+    - {label: "Gold /48, seed 73", baseline: 0, value: 23}
+    - {label: "Silver+ /48, seed 17", baseline: 9, value: 27}
+    - {label: "Silver+ /48, seed 42", baseline: 7, value: 30}
+    - {label: "Silver+ /48, seed 73", baseline: 8, value: 27}
+    - {label: "Silver+ /48, mean", baseline: 8.0, value: 28.0}
+    - {label: "Bronze+ /48, seed 17", baseline: 9, value: 32}
+    - {label: "Bronze+ /48, seed 42", baseline: 7, value: 33}
+    - {label: "Bronze+ /48, seed 73", baseline: 8, value: 32}
+    - {label: "Bronze+ /48, mean", baseline: 8.0, value: 32.33}
+    - {label: "Retention /200, seed 17", baseline: 168, value: 149}
+    - {label: "Retention /200, seed 42", baseline: 170, value: 148}
+    - {label: "Retention /200, seed 73", baseline: 167, value: 148}
+    - {label: "Retention /200, mean", baseline: 168.33, value: 148.33}
+    - {label: "General knowledge /50, mean", baseline: 44.0, value: 43.67}
+    - {label: "Math /50, mean", baseline: 35.67, value: 33.67}
+    - {label: "IFEval /50, mean", baseline: 43.67, value: 42.67}
+    - {label: "Tool use /50, mean", baseline: 45.0, value: 28.33}
+    - {label: "WC Sheet Score /100, seed 17 (secondary)", baseline: 9.17, value: 51.72}
+    - {label: "WC Sheet Score /100, seed 42 (secondary)", baseline: 7.03, value: 55.89}
+    - {label: "WC Sheet Score /100, seed 73 (secondary)", baseline: 8.18, value: 53.02}
+    - {label: "WC Sheet Score /100, mean (secondary)", baseline: 8.13, value: 53.54}
 
-# ------------------------------------------------------------------------------------------------------------
-# 4. Optimization tracks                                                                         (opt-* only)
-# ------------------------------------------------------------------------------------------------------------
 optimization:
-  # One of: data-processing | tokenization | sft-step-time | async-rl | weight-sync | other
-  # A reference row gives it (README, "Measuring an optimization").
-  # You are compared with submissions of the same category. Mistral Small 4 and Nemotron have no online RL in Halo
-  # yet: for them async-rl means offline RL (offline GRPO) and weight-sync means weight loading only.
   category: ""
-  # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
-  # explain why in `dataset_reason`.
   dataset: ""
   subset: ""
   dataset_reason: ""
-  post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
-                    # optimization, with a link to your writeup. Recommended for your final submission.
+  post: ""
 
-# ------------------------------------------------------------------------------------------------------------
-# 5. Post-training tracks                                                                         (ft-* only)
-# ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
-                        # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
-                        # about what you fine-tuned with Halo, with a link to your writeup
+  checkpoint: "https://huggingface.co/krymzonn/inkling2-tersheet-cohort3"
+  recipe: "competition/broadsheet/configs/cohort3_recipe.toml"
+  command: >-
+    python -m competition.broadsheet.scripts.run_cohort3_reproduce
+    --recipe competition/broadsheet/configs/cohort3_recipe.toml
+    --data-dir /data --cache-dir /store/hub --out-dir /store/retrain
+  dataset: "https://huggingface.co/datasets/krymzonn/inkling2-tersheet-cohort3-data"
+  dataset_code: "competition/broadsheet/generation/"
+  generated_with:
+    - "openai: gpt-6.2-astra#high"
+    - "openai: gpt-6.2-sol#medium"
+    - "openai: gpt-6.2-sol-fast"
+    - "modal: thinkingmachines/Inkling-2-Mini"
+    - "huggingface-jobs: thinkingmachines/Inkling-2-Mini"
+  eval_command: >-
+    python -m competition.broadsheet.scripts.run_cohort3_train --eval-only
+    --seed 42 --device cuda --tersheet-batch-size 8 --retention-batch-size 32 --no-telemetry
+    --skip-stock --adapter /data/adapter
+    --tersheet /data/eval_48.jsonl --retention /data/std_retention_200.jsonl
+    --font-dir /data/fonts --figure-mono-font /data/DejaVuSansMono.ttf --allow-root
+    --cache-dir /store/hub --fetch --out-dir /store/adapter-42
+  # Same release: eval_48.jsonl and std_retention_200.jsonl at the dataset root.
+  eval_data: "https://huggingface.co/datasets/krymzonn/inkling2-tersheet-cohort3-data"
+  post: "https://x.com/scalinghorizon/status/2132360763125662107"
 
-# ------------------------------------------------------------------------------------------------------------
-# 6. Best-use tracks                                                               (anything in partner_tracks)
-# ------------------------------------------------------------------------------------------------------------
-# Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
-# much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: |-
+    - white-circle: Four grounding policies screened 460 teacher sheets and helped select 12/33 factual preference pairs offline. Audited 121 Stock/finalist renders on Eval-48 and 48 Mini plus 100 remote renders on Showcase-16.
+    - modal: Trained ters-BLAP and ters-5P independently for comparison (123 SFT updates each, one H200 per run). Only ters-5P continued to DPO. Earlier Mini rollouts: 72.
+    - openrouter: Compared Inkling-2-Small, DeepSeek-V3.2 and GPT-OSS-120B endpoints. Receipts cover 600 retention and 144 sheet responses (OR$0.257757104), excluding a separate pilot.
+    - firecrawl: Collected 119 verified excerpts for 120 credits in the early corpus pilot. Supplied Markdown for all 38 web sources in the separate v2 dataset.
+    - baseten: Compared DeepSeek-V4-Pro-0813 at two output limits (48 generations, 261,958 input and 369,754 output tokens). Supplied 153 earlier v2 sheet targets.
+    - nebius: Token Factory comparisons with Kimi-K3.1-Pro and Inkling-2-Small (72 generations, 413,697 input and 638,244 output tokens) and 115 earlier v2 sheet targets.
+    - lovable: Used 3.50 credits to build and publish Filaments (https://github.com/krymzonn/tersheet-filament-hub), an eight-card guide to routing on the Espresso article. Four checkpoints replay the same 1,151 predictions so readers can compare expert choices at a fixed position without live inference.
+    - Tavily: Found 23 of the 38 v2 web sources.
+    - Hugging Face: Jobs ran 58 ters-5P rollouts, 46 DPO updates and evaluation generation on one H200 per job, including 64 Mini attempts on Showcase-16. The Hub hosts the adapter and data. A Static Space serves the interactive writeup, PDFs and saved measurements.
+    - OpenAI via OpenCode: 294 distinct training sheets and 308 outline ratings. Eval-48: 288 comparison attempts. Separately, Sol Fast previewed 20 titles; Showcase-16 added 96 attempts (48 GPT-6.2 Astra #low, 48 GPT-6.1 Terra #none).
+    - OpenCode Go: DeepSeek V4.1 Flash, GLM-5.4 and Anthropic Claude Haiku 5.5 completed 141 of 144 Eval-48 attempts. Haiku #none completed 48 more on Showcase-16.
+    - NVIDIA Brev: Repeated the seed-73 comparison on one H200, then timed a separate seed-42 retrain. The rehearsal and an aborted attempt used $43.53 of the $100.00 grant. Two later H200 routing jobs recorded 64 own-draft traces and 144 additional matched-text traces. Their estimated costs to deletion or stop were $3.24 and $3.22 respectively, excluding subsequent storage.
+    - GitHub: Halo code, training recipe, evaluation and logs on the work branch.
+  url: "https://tersheet-filaments.lovable.app/"
   video: ""
 
-# ------------------------------------------------------------------------------------------------------------
-# 7. Which submission is judged, and the rest                                                   (every track)
-# ------------------------------------------------------------------------------------------------------------
-# WHICH SUBMISSION IS JUDGED. READ THIS.
-#   - One submission per track is judged for places, for the whole competition.
-#   - It is the last commit that your public fork holds at the cutoff on the branch competition/SUBMISSION.md
-#     names. An earlier commit is not judged, even if it performed better, so be careful with what you push
-#     last. Set final_review: true in that commit: it marks the version you hand in and makes `writeup`
-#     required.
-#   - About every 30 minutes the competition's GitHub App reads the newest commit of each pushed branch and
-#     keeps the time it first saw it, so push your final version as soon as the work is done.
-#   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
-#     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
-#     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
 final_review: false
-# TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
-# submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
-# Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
-# the sessions you used for this submission.
-#   1. Remove secrets: run a scanner such as `trufflehog filesystem ./trajectories`, then redact what it finds.
-#   2. Compress: tar -czf trajectories.tar.gz trajectories/
-#   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
-#      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
-#      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
-                    # without signing in. Required with final_review: true. Keep it online until results
-                    # are out. Cover: what you did and why, method, results, how to
-                    # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
-                    # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
-# Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
-# model and GPU type. If you measured with a reference row, also name it as `reference_row`.
-# Every value under `extra` is a quoted string.
+builds_on:
+  - "White Circle Halo — https://github.com/whitecircle/halo/tree/b33183caa566f75af85d7d9d71b53f28ac91bd47"
+  - "Thinking Machines Inkling-2-Mini — https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9"
+  - "LoRA — https://arxiv.org/abs/2106.09685"
+  - "Direct Preference Optimization — https://arxiv.org/abs/2305.18290"
+  - "English Wikipedia contributors, 20231101.en (see dataset card for attribution, changes and share-alike terms) — https://huggingface.co/datasets/wikimedia/wikipedia/tree/b04c8d1ceb2f5cd4588862100d08de323dccfbaa"
+  - "ARC-Challenge — https://huggingface.co/datasets/allenai/ai2_arc/tree/210d026faf9955653af8916fad021475a3f00453"
+  - "MMLU — https://huggingface.co/datasets/cais/mmlu/tree/c30699e8356da336a370243923dbaf21066bb9fe"
+  - "GSM8K — https://huggingface.co/datasets/openai/gsm8k/tree/740312add88f781978c0658806c59bc2815b9866"
+  - "IFEval — https://huggingface.co/datasets/google/IFEval/tree/966cd89545d6b6acfd7638bc708b98261ca58e84"
+  - "Typst 0.15.1 — https://github.com/typst/typst/releases/tag/v0.15.1"
+  - "Lyall Cooper, justif 0.10.0 (writeup typography) — https://github.com/lyallcooper/justif"
+writeup: "https://krymzonn-tersheet.static.hf.space/"
+artifacts:
+  - "competition/broadsheet/artifacts/historical_seeds.csv"
+  - "competition/broadsheet/artifacts/historical_sheets.csv"
+  - "competition/broadsheet/artifacts/eval_48_figures.csv"
+  - "competition/broadsheet/artifacts/fresh_showcase_16_summary.csv"
+  - "competition/broadsheet/artifacts/showcase_16_comparison.csv"
+  - "competition/broadsheet/artifacts/brev_rehearsal.json"
+agents:
+  - {name: "Antigravity CLI", model: "gemini-4-neon-medium"}
+  - {name: "Antigravity CLI", model: "gemini-4-neon-high"}
+  - {name: "OpenCode", model: "openai/gpt-6.2-sol"}
+  - {name: "OpenCode", model: "openai/gpt-6.2-sol-fast"}
+  - {name: "OpenCode", model: "openai/gpt-6.2-astra"}
+  - {name: "OpenCode", model: "openai/gpt-6.2-astra-fast"}
+  - {name: "OpenCode", model: "openai/gpt-6.3-astra"}
+  - {name: "OpenCode", model: "openai/gpt-6.3-astra-fast"}
+notes: |-
+  Team lead: @krymzonn
+  Public fork branch: work
+  Rules read and accepted by: @krymzonn, 2026-12-02
+
+  Reproduction
+  See competition/broadsheet/COHORT3.md for mounts, commands and the paired suite.
+  METHODS.md in that directory describes the finalist; DEVELOPMENT.md covers earlier experiments.
+  Launcher snapshot: 03199295329d3179123692ef7bf39d541213a2e1
+  Historical Halo training runtime: bbdc84c4214aaaf64a474a637fd17dd9c7dba827
+  Checkpoint revision: https://huggingface.co/krymzonn/inkling2-tersheet-cohort3/tree/52fcc027f1d44459788344d0b2b19f644c3ea497
+  Training and evaluation revision: https://huggingface.co/datasets/krymzonn/inkling2-tersheet-cohort3-data/tree/b50405f38962e8ba54ad849eeaadf50f008bd9f7
+  Run from the submission root in public.ecr.aws/whitecircle/halo:hopper-1.3.0 on one H200.
+  Mount the dataset root at /data and writable scratch at /store. Use a new --out-dir each time.
+  For the released model put adapter_config.json, adapter_model.safetensors and router_design.json
+  in /data/adapter. Use Halo's loop loader, not a generic merge.
+
+  Training needs no renderer. Before scoring follow competition/broadsheet/RENDERER.md.
+  In an isolated root container with writable executable /data, export PATH="/data/renderer/bin:$PATH" and run:
+  python -m competition.broadsheet.scripts.prepare_cohort3_renderer --data-dir /data --allow-root --out-dir /store/renderer-sample
+  Remount /data read-only, export the same PATH in each shell and check offline:
+  python -m competition.broadsheet.scripts.prepare_cohort3_renderer --data-dir /data --allow-root --check
+  Omit --allow-root outside isolated root containers.
+
+  Run finetune.eval_command once per model and seed. Change --seed and --out-dir together.
+  For Stock Mini remove --skip-stock --adapter /data/adapter. For a retrain use --adapter /store/retrain/dpo/adapter.
+  For fresh articles replace --tersheet and its path with --fresh-tersheet /data/fresh.jsonl (unique id, title, source).
+  Local layout and retention scoring needs no credentials with public inputs. Check summary.json → runs →
+  arm/seed-N → tersheet.grade.clean for Gold and elapsed_seconds for the two-hour timer including grading.
+
+  Training
+  Stock Mini → ters-5P (SFT) → ters-5Pd2 (+DPO). The three middle visits share attention LoRA
+  but have separate caches. We trained 30,712,980 parameters, including visit-specific routing
+  corrections and learned blends between visits. Layer applications rose from 48 to 72.
+  The separate ters-BLAP comparison stopped after SFT. We did not isolate the effect of extra passes.
+  Supervised training: 538 rows, 321 packs, 3 epochs. The 294 distinct teacher sheets came from
+  Astra high (94 used twice), Sol Fast (170) and Sol medium (30). The other 150 rows were general rehearsal.
+  Selection only: openai/gpt-6.2-astra-fast#medium rated 308 outlines.
+  Direct preference optimization: 90 pairs and 241 replay rows per epoch, 2 epochs. Mini supplied
+  earlier rejections on Modal; ters-5P supplied new ones on HF Jobs. WC screened factual pairs offline.
+  The release omits 81 audit references in 32 pairs; ordered IDs, weights, 180 token sequences and
+  target positions match the training inputs. The provenance index covers 1,117 rows.
+  See competition/broadsheet/generation/README.md for authoring, editing and selection,
+  and competition/broadsheet/scripts/ for packing and assembly.
+
+  Reading the results
+  stock / eblap / v5 / v5d2 = Stock Mini / ters-BLAP (SFT) / ters-5P (SFT) / ters-5Pd2 (+DPO).
+  The writeup labels these I2m-stock / Ters-Blap / Ters-5pass / Ters-5passD2, respectively.
+  clean / strict / valid = Gold / Silver+ / Bronze+.
+  Eval-48, Stock Mini → released adapter: 0 → 22.33/48 Gold per run (three-seed mean).
+  Per 144 attempts: Gold 0 → 67, Silver+ 24 → 84, Bronze+ 24 → 97. Gold with W=1: 0 → 36;
+  Silver+ with W=1: 13 → 49. With three tries per article, Gold coverage rose from 0/48 to 38/48
+  distinct articles. Of these, 26 had at least one Gold page with no flags. All 38 had at least
+  one illustrated Gold page: 59 of 67 Gold drafts contained a visible page-one figure.
+  Stock referenced figure.svg through #fig in 67 raw completions, but none of those attempts
+  yielded a valid PDF. The finalist did so in 125 attempts; 84 yielded
+  valid illustrated PDFs. These are counts of the supplied plot format, not a quality grade.
+  Historical WC Sheet Score /100 = (5 × Gold + 2.5 × Silver+ + 1.5 × Bronze+ + ΣW) / (N/10).
+  Divide by 4.8 for N=48, 1.6 for N=16. W = 1 − distinct White Circle policies flagged / 4
+  on Bronze+; failures add zero. The rerun neither calls WC nor transfers saved verdicts to new pages.
+
+  Separate Showcase-16 (fresh_showcase_16): 16 titles curated after training from a Sol Fast preview,
+  blind to Mini outcomes. Same Wikipedia snapshot, different length bands, 14 excerpts clipped.
+  Stock seed 42 vs tuned mean of 17, 42, 73: Gold 0 → 10.0/16, Sheet 12.50 → 71.46/100.
+  Tuned Gold coverage: 14/16 titles; 17 of 30 Gold drafts unflagged.
+  In 48 tuned attempts (16 articles × 3 seeds), 37 illustrated PDFs used the optional plot format:
+  24 timelines, 9 bar charts and 4 flow diagrams. Only 27 of the 37 earned Gold. Three plots
+  appeared after page one. The unflagged Gold Bicycle draft at seed 17 plotted “exceeding 500 million”
+  as 500 million. The separate 144 remote attempts used independent sessions and different budgets.
+  GPT-6.2 Astra, GPT-6.1 Terra and Claude Haiku 5.5 together produced one illustrated PDF
+  in this format. Astra had more unflagged Gold drafts (23 vs 17) and a higher mean Sheet
+  score (78.49 vs 71.46) than the specialist on this set.
+  These counts describe use of the supplied format, not general drawing ability or factual accuracy.
+
+  Additional analyses in the interactive writeup
+  Print Fit is retrospective. From each valid draft's Sheet points subtract 0.1 per percentage
+  point of page-one fill below 60% and 1 for no rendered plot, with a floor of zero.
+  On Eval-48, Stock → finalist mean Print Fit was 1.67 → 50.52/100. On Showcase-16, finalist
+  vs Astra: 66.18 vs 67.09 on average, 90.77 vs 83.38 picking each title's best of three by
+  Print Fit. We chose these weights after inspection. Gold and the original Sheet scores stand.
+  In teacher-forced replay of 48 finalist Showcase-16 drafts, 48.4% of the eight selected
+  expert IDs persisted from P1a to P1b vs 94.6% from P1b to P1c, ignoring rank. This covers
+  70,336 visible predictions across layers 6–17. At L17 on the Espresso seed-42 prediction
+  of “65”, all eight picks changed at the first transition, then all eight persisted.
+  These are recorded choices, not evidence that a visit is dispensable.
+
+  Brev rehearsal (checkout 3366ed50, one H200, halo:hopper-1.3.0)
+  Only seed 73 was repeated in one job, with telemetry, before retraining. Stock Mini → released
+  adapter: Gold/Silver+/Bronze+ 0/8/8 → 23/27/32 of 48, retention 167 → 148 of 200
+  (IF/GK/math/tool 44/44/36/43 → 43/44/32/29). After load, 3,102.87 → 6,383.52 s including
+  grading. All four prediction hashes match historical seed 73. It counts once in the mean.
+  Separate seed-42 retrain: run.command with staged inputs, a warm cache and --no-fetch.
+  The rehearsal mounted /data at /run-halo/inputs and /store at /run-halo.
+  SFT 123 updates / 5,450.8 s; DPO 46 updates / 2,486.4 s. Total wall time 7,940.624570029 s
+  (132.34 minutes) includes orchestration but excludes setup, host export and evaluation.
+  The root receipt records holdout_check: "live". Its adapter_sha256 identifies the rebuilt router
+  design (24f66620c836f5352cd1f7a5440a13fa4f514882fb852ba7479fc63183fc61b0), not the weights.
+  The DPO receipt records the same weight digest as the release but different config and design
+  hashes. Host permissions blocked checkpoint export. The rebuilt adapter was never scored.
+  The submission launcher now exports readable directories and files.
+
+  Base revision (model_revision): fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
+  Release SHA-256:
+  adapter_model.safetensors 4967b6d7949f18f26c236261622da7cdf871899c729d9e4c1513d18f14a71439
+  adapter_config.json 609373cf536579305c7f5da27e461c04e0e2c9f5e9375c5751cede2cef11d818
+  router_design.json 7c6faa00c50a5f0dd161ef15f47e033391525e49a8870eeb8bf24ffc1eab0f72
+  pairs_cohort3_stage2.jsonl 25115c72ca43cf01770cafe35e64a00210b61247865043224f66adbe853b1df8
+  eval_48.jsonl 8214db741a7b42cb8e0de1841c9572594ffb5de7370971917ae4a4cc3f717491
+  std_retention_200.jsonl ed1366631bb43a3ca3a2a28966aa61c84248b511aa7e8ba0cf7ac642efc12b43
+  provenance_index.jsonl b6c1fb3eb6dab2e5591cb8f1d56aa35b508f56d59874cbceb3d6f041f9c11757
+limitations: >-
+  Three sampling seeds reuse the same articles, retention items and trained checkpoint.
+  Tool use fell on every seed (mean 45.0 → 28.33/50). In 30 of 65 tuned tool misses,
+  visible introductions preceded otherwise correct calls. We kept the original failing
+  grades. Gold measures layout: only 36/67 tuned Gold drafts had no WC flags. An
+  unflagged page can still be wrong. Check figures against the source before printing.
+  Mean generation time per seed for both suites rose from 42m22s to 1h43m40s,
+  excluding setup and grading. Only seed 73 has same-job timing with grading.
+  No cold-start timing or fresh score for the rebuilt adapter.
 extra:
   model: "thinkingmachines/Inkling-2-Mini"

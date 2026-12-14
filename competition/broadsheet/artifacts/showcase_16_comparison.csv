@@ -1,0 +1,13 @@
+model,attempt_type,seed_or_run,attempts,valid,strict,gold,gold_no_flags,illustrated_pdfs,illustrated_gold,illustrated_gold_no_flags,sum_w,sheet_score
+ters-5Pd2,seed,17,16,15,12,8,4,13,8,4,13.0,65.9375
+ters-5Pd2,seed,42,16,14,11,10,6,12,9,6,12.0,69.0625
+ters-5Pd2,seed,73,16,15,13,12,7,12,10,6,12.0,79.375
+openai/gpt-6.2-astra#low,run,1,16,16,16,9,7,1,1,1,14.5,77.1875
+openai/gpt-6.2-astra#low,run,2,16,16,16,10,9,0,0,0,15.25,80.78125
+openai/gpt-6.2-astra#low,run,3,16,16,16,9,7,0,0,0,15.0,77.5
+openai/gpt-6.1-terra#none,run,1,16,12,12,4,4,0,0,0,11.5,49.6875
+openai/gpt-6.1-terra#none,run,2,16,12,12,7,7,0,0,0,12.0,59.375
+openai/gpt-6.1-terra#none,run,3,16,13,13,8,7,0,0,0,12.75,65.46875
+opencode-go/claude-haiku-5-5#none,run,1,16,5,5,0,0,0,0,0,4.5,15.3125
+opencode-go/claude-haiku-5-5#none,run,2,16,4,4,2,1,0,0,0,3.75,18.59375
+opencode-go/claude-haiku-5-5#none,run,3,16,6,6,0,0,0,0,0,5.5,18.4375
