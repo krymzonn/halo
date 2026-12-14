@@ -160,7 +160,7 @@ notes: |-
   Launcher snapshot: 03199295329d3179123692ef7bf39d541213a2e1
   Historical Halo training runtime: bbdc84c4214aaaf64a474a637fd17dd9c7dba827
   Checkpoint revision: https://huggingface.co/krymzonn/inkling2-tersheet-cohort3/tree/52fcc027f1d44459788344d0b2b19f644c3ea497
-  Training and evaluation revision: https://huggingface.co/datasets/krymzonn/inkling2-tersheet-cohort3-data/tree/b50405f38962e8ba54ad849eeaadf50f008bd9f7
+  Training and evaluation revision: https://huggingface.co/datasets/krymzonn/inkling2-tersheet-cohort3-data/tree/df445379f62c10e2fa33f34a5a5923c0924b5de4
   Run from the submission root in public.ecr.aws/whitecircle/halo:hopper-1.3.0 on one H200.
   Mount the dataset root at /data and writable scratch at /store. Use a new --out-dir each time.
   For the released model put adapter_config.json, adapter_model.safetensors and router_design.json

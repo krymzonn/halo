@@ -23,7 +23,7 @@ the checkout and inputs. Give each run a **new** `--out-dir`.
 |---|---|---|
 | Halo launchers | `03199295329d3179123692ef7bf39d541213a2e1` | Implementation snapshot on `work`; run from the checkout containing these launchers |
 | [Post-trained Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9) | `fcd43a4241eb71e9f56f5f4d4bb125438cc613d9` | The launcher fetches this base and tokenizer into `/store/hub` |
-| [Cohort-3 data](https://huggingface.co/datasets/krymzonn/inkling2-tersheet-cohort3-data) | `b50405f38962e8ba54ad849eeaadf50f008bd9f7` | Dataset files directly under `/data` |
+| [Cohort-3 data](https://huggingface.co/datasets/krymzonn/inkling2-tersheet-cohort3-data) | `df445379f62c10e2fa33f34a5a5923c0924b5de4` | Dataset files directly under `/data` |
 | [ters-5Pd2 adapter](https://huggingface.co/krymzonn/inkling2-tersheet-cohort3) | `52fcc027f1d44459788344d0b2b19f644c3ea497` | Three files together under `/data/adapter` |
 
 The [recipe](configs/cohort3_recipe.toml) identifies historical model
@@ -63,7 +63,7 @@ snapshots, the launchers also accept these substitutions, using full
 
 | Replace | With |
 |---|---|
-| Training `--data-dir /data` or evaluation `--tersheet … --retention …` | `--data-repo krymzonn/inkling2-tersheet-cohort3-data --data-revision b50405f38962e8ba54ad849eeaadf50f008bd9f7` |
+| Training `--data-dir /data` or evaluation `--tersheet … --retention …` | `--data-repo krymzonn/inkling2-tersheet-cohort3-data --data-revision df445379f62c10e2fa33f34a5a5923c0924b5de4` |
 | Evaluation `--adapter /data/adapter` | `--adapter-repo krymzonn/inkling2-tersheet-cohort3 --adapter-revision 52fcc027f1d44459788344d0b2b19f644c3ea497` |
 
 Hub fetches use `token=False`. For offline scoring, use local inputs,
